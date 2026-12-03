@@ -1,0 +1,11 @@
+[package]
+name = "doc-convert"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-model = { path = "../core-model" }
+doc-formats = { path = "../doc-formats" }
+doc-security = { path = "../doc-security" }
+thiserror = { workspace = true }

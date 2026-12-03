@@ -1,0 +1,38 @@
+# Rust & Cargo
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Node & Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+.vite/
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Environment & Secrets
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Test & Audit Outputs
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+.quarantine_test/
+tests/fixtures/e2e_*
+tests/fixtures/*.safe.*
+*.log
+
+# OS Artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini

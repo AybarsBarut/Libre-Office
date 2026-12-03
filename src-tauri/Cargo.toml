@@ -1,0 +1,27 @@
+[package]
+name = "libre-office"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+core-model = { path = "../crates/core-model" }
+doc-security = { path = "../crates/doc-security" }
+doc-formats = { path = "../crates/doc-formats" }
+doc-convert = { path = "../crates/doc-convert" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+uuid = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+] }

@@ -1,0 +1,19 @@
+[package]
+name = "sandbox-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "libre-office-worker"
+path = "src/main.rs"
+
+[dependencies]
+core-model = { path = "../core-model" }
+doc-security = { path = "../doc-security" }
+doc-formats = { path = "../doc-formats" }
+doc-convert = { path = "../doc-convert" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+base64 = { workspace = true }

@@ -1,0 +1,111 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./print.css";
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-chrome {
+  background: var(--bg-elevated);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+
+/* Focus visibility */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* TipTap / ProseMirror Paper Styling */
+.ProseMirror {
+  outline: none;
+  min-height: 760px;
+  color: #1d1d1f;
+  font-size: 11pt;
+  line-height: 1.5;
+  word-wrap: break-word;
+}
+
+.ProseMirror p {
+  margin: 0 0 8pt 0;
+}
+
+.ProseMirror h1 {
+  font-size: 20pt;
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 12pt 0 6pt 0;
+  letter-spacing: -0.02em;
+}
+
+.ProseMirror h2 {
+  font-size: 15pt;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 10pt 0 5pt 0;
+}
+
+.ProseMirror h3 {
+  font-size: 12.5pt;
+  font-weight: 600;
+  margin: 8pt 0 4pt 0;
+}
+
+.ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8pt 0;
+}
+
+.ProseMirror th,
+.ProseMirror td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 8px;
+  vertical-align: top;
+}
+
+.ProseMirror th {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.ProseMirror ul {
+  list-style: disc;
+  padding-inline-start: 22px;
+}
+
+.ProseMirror ol {
+  list-style: decimal;
+  padding-inline-start: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

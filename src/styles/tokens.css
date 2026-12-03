@@ -1,0 +1,82 @@
+/* Three-Layer Design Token Architecture: Apple macOS Craft + Microsoft Office Familiarity */
+
+:root {
+  /* Surfaces */
+  --bg-canvas: #f2f2f7;
+  --bg-surface: #ffffff;
+  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --bg-muted: #e5e5ea;
+  --bg-hover: rgba(0, 0, 0, 0.045);
+  --bg-active: rgba(0, 113, 227, 0.12);
+  --bg-paper: #ffffff;
+
+  /* Typography */
+  --text-primary: #1d1d1f;
+  --text-secondary: #434348;
+  --text-muted: #52525b;
+  --text-on-accent: #ffffff;
+
+  /* Borders & Interactive */
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --accent-primary: #0071e3;
+  --accent-primary-hover: #0062c4;
+  --focus-ring: #0071e3;
+
+  /* Semantic & Security States */
+  --status-safe: #15803d;
+  --status-safe-bg: rgba(21, 128, 61, 0.1);
+  --status-warning: #b45309;
+  --status-warning-bg: rgba(180, 83, 9, 0.11);
+  --status-danger: #b91c1c;
+  --status-danger-bg: rgba(185, 28, 28, 0.11);
+  --status-info: #0369a1;
+  --status-info-bg: rgba(3, 105, 161, 0.1);
+
+  /* Fonts */
+  --font-sans: "SF Pro Text", "Segoe UI Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, monospace;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  /* Elevation */
+  --shadow-paper: 0 2px 12px rgba(0, 0, 0, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.05);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #161618;
+  --bg-surface: #1f1f22;
+  --bg-elevated: rgba(34, 34, 38, 0.9);
+  --bg-muted: #2c2c30;
+  --bg-hover: rgba(255, 255, 255, 0.065);
+  --bg-active: rgba(10, 132, 255, 0.18);
+  --bg-paper: #ffffff;
+
+  --text-primary: #f5f5f7;
+  --text-secondary: #c7c7cc;
+  --text-muted: #a1a1aa;
+  --text-on-accent: #ffffff;
+
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --accent-primary: #0a84ff;
+  --accent-primary-hover: #2d95ff;
+  --focus-ring: #0a84ff;
+
+  --status-safe: #30d158;
+  --status-safe-bg: rgba(48, 209, 88, 0.15);
+  --status-warning: #ff9f0a;
+  --status-warning-bg: rgba(255, 159, 10, 0.15);
+  --status-danger: #ff453a;
+  --status-danger-bg: rgba(255, 69, 58, 0.16);
+  --status-info: #64d2ff;
+  --status-info-bg: rgba(100, 210, 255, 0.15);
+
+  --shadow-paper: 0 4px 20px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
