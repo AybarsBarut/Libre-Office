@@ -75,6 +75,21 @@ const en: TranslationDict = {
   targetVersion: "Target Compatibility Version",
   destPath: "Destination File Path",
   convertBtn: "Convert Now",
+  winAssociateBtn: "Register Windows Open With (29 Formats)",
+  winDefaultAppsBtn: "Open Windows Default Apps",
+  checkUpdatesBtn: "Check GitHub Updates",
+  updateAvailableBadge: "Update Ready",
+  updateModalTitle: "Application Version & GitHub Updates",
+  currentVersionLabel: "Installed Version",
+  latestVersionLabel: "Latest GitHub Release",
+  upToDateStatus: "You are running the latest version",
+  updateAvailableStatus: "New version available on GitHub",
+  checkingUpdatesStatus: "Checking GitHub Releases...",
+  installAndRestartBtn: "Download, Verify & Update",
+  installingUpdateBtn: "Downloading & Staging Update...",
+  openReleasePageBtn: "Open on GitHub",
+  releaseNotesTitle: "Release Notes",
+  sha256VerifiedNote: "SHA-256 checksum & host verification active",
 };
 
 const tr: TranslationDict = {
@@ -132,6 +147,21 @@ const tr: TranslationDict = {
   targetVersion: "Hedef Uyumluluk Sürümü",
   destPath: "Hedef Dosya Yolu",
   convertBtn: "Şimdi Dönüştür",
+  winAssociateBtn: "Windows Birlikte Aç Kaydet (29 Uzantı)",
+  winDefaultAppsBtn: "Varsayılan Uygulamaları Aç",
+  checkUpdatesBtn: "GitHub Güncelleme Kontrolü",
+  updateAvailableBadge: "Güncelleme Hazır",
+  updateModalTitle: "Uygulama Sürümü ve GitHub Güncellemeleri",
+  currentVersionLabel: "Yüklü Sürüm",
+  latestVersionLabel: "Son GitHub Sürümü",
+  upToDateStatus: "En güncel sürümü kullanıyorsunuz",
+  updateAvailableStatus: "GitHub üzerinde yeni sürüm mevcut",
+  checkingUpdatesStatus: "GitHub sürümleri kontrol ediliyor...",
+  installAndRestartBtn: "İndir, Doğrula ve Güncelle",
+  installingUpdateBtn: "İndiriliyor ve Kuruluma Hazırlanıyor...",
+  openReleasePageBtn: "GitHub Sayfasını Aç",
+  releaseNotesTitle: "Sürüm Notları",
+  sha256VerifiedNote: "SHA-256 doğrulama ve kaynak koruması etkin",
 };
 
 const ar: TranslationDict = {

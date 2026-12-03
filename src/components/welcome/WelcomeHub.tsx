@@ -1,14 +1,17 @@
 import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import {
+  AppWindow,
   CheckCircle2,
+  ExternalLink,
   FilePlus2,
   FolderOpen,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Upload,
 } from "lucide-react";
 import { t } from "../../i18n";
-import { isTauriRuntime } from "../../lib/ipc";
+import { ipc, isTauriRuntime } from "../../lib/ipc";
 import { useWorkspaceStore } from "../../store/workspace";
 import type { DocumentKind, SecurityReport } from "../../types/document";
 import { FALLBACK_FORMATS, formatVersionLabel } from "./NewDocumentModal";
@@ -32,6 +35,8 @@ export function WelcomeHub() {
   const openFile = useWorkspaceStore((s) => s.openFile);
   const setNewDocModalOpen = useWorkspaceStore((s) => s.setNewDocModalOpen);
   const setQuarantineModalOpen = useWorkspaceStore((s) => s.setQuarantineModalOpen);
+  const setUpdateModalOpen = useWorkspaceStore((s) => s.setUpdateModalOpen);
+  const checkForUpdates = useWorkspaceStore((s) => s.checkForUpdates);
   const runSelfTest = useWorkspaceStore((s) => s.runSelfTest);
   const addToast = useWorkspaceStore((s) => s.addToast);
 
@@ -40,6 +45,7 @@ export function WelcomeHub() {
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [selfTestReports, setSelfTestReports] = useState<SecurityReport[] | null>(null);
   const [runningSelfTest, setRunningSelfTest] = useState(false);
+  const [registeringAssoc, setRegisteringAssoc] = useState(false);
 
   const pathInputRef = useRef<HTMLInputElement | null>(null);
   const catalog = formats.length > 0 ? formats : FALLBACK_FORMATS;
@@ -71,6 +77,34 @@ export function WelcomeHub() {
     } finally {
       setRunningSelfTest(false);
     }
+  };
+
+  const handleRegisterAssociations = async () => {
+    setRegisteringAssoc(true);
+    try {
+      const count = await ipc.registerFileAssociations();
+      addToast(
+        "success",
+        `Windows "Birlikte ac" ve Varsayilan Uygulamalar kaydi ${count} uzanti icin guncellendi.`,
+      );
+    } catch (err) {
+      addToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setRegisteringAssoc(false);
+    }
+  };
+
+  const handleOpenDefaultApps = async () => {
+    try {
+      await ipc.openDefaultAppsSettings();
+    } catch (err) {
+      addToast("error", err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCheckUpdates = () => {
+    setUpdateModalOpen(true);
+    void checkForUpdates(false);
   };
 
   const handleDragOver = (e: DragEvent<HTMLElement>) => {
@@ -290,6 +324,40 @@ export function WelcomeHub() {
           <div className="mt-3 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
             <Upload size={14} strokeWidth={1.75} />
             <span>{t(language, "dropHint")}</span>
+          </div>
+        </section>
+
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+          <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-secondary)]">
+            <AppWindow size={15} strokeWidth={1.75} className="text-[var(--accent-primary)]" />
+            <span>Windows Explorer & GitHub Releases</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={registeringAssoc}
+              onClick={() => void handleRegisterAssociations()}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              <AppWindow size={13} strokeWidth={1.75} />
+              {t(language, "winAssociateBtn")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleOpenDefaultApps()}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ExternalLink size={13} strokeWidth={1.75} />
+              {t(language, "winDefaultAppsBtn")}
+            </button>
+            <button
+              type="button"
+              onClick={handleCheckUpdates}
+              className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--bg-active)] px-3 py-1.5 text-[12px] font-medium text-[var(--accent-primary)] transition hover:opacity-90"
+            >
+              <RefreshCw size={13} strokeWidth={1.75} />
+              {t(language, "checkUpdatesBtn")}
+            </button>
           </div>
         </section>
 

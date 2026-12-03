@@ -5,6 +5,8 @@ import type {
   FormatSupportInfo,
   QuarantineEntry,
   SecurityReport,
+  UpdateCheckResult,
+  UpdateInstallResult,
   VersionProfile,
 } from "../types/document";
 
@@ -187,4 +189,112 @@ export const ipc = {
       {},
       { op: "run_security_self_test" },
     ),
+
+  takeStartupFiles: async (): Promise<string[]> => {
+    if (!isTauriRuntime()) return [];
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string[]>("take_startup_files");
+  },
+
+  registerFileAssociations: async (): Promise<number> => {
+    if (!isTauriRuntime()) {
+      throw new Error("Run the standalone Windows app or register script to bind Explorer associations.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<number>("register_file_associations");
+  },
+
+  openDefaultAppsSettings: async (): Promise<void> => {
+    if (!isTauriRuntime()) {
+      throw new Error("Windows Settings integration requires the desktop executable.");
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<void>("open_default_apps_settings");
+  },
+
+  getAppVersion: async (): Promise<string> => {
+    if (!isTauriRuntime()) return "0.2.0";
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<string>("get_app_version");
+  },
+
+  checkForUpdates: async (): Promise<UpdateCheckResult> => {
+    if (isTauriRuntime()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<UpdateCheckResult>("check_for_updates");
+    }
+
+    const currentVersion = "0.2.0";
+    const res = await fetch(
+      "https://api.github.com/repos/AybarsBarut/Libre-Office/releases/latest",
+      {
+        headers: { Accept: "application/vnd.github+json" },
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`GitHub API returned HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      tag_name: string;
+      name?: string;
+      body?: string;
+      published_at?: string;
+      html_url: string;
+      assets?: { name: string; browser_download_url: string; size: number }[];
+    };
+    const latestNorm = data.tag_name.replace(/^v/i, "").trim();
+    const assets = data.assets ?? [];
+    const zipAsset = assets.find(
+      (a) => a.name.toLowerCase().endsWith(".zip") && a.name.toLowerCase().includes("windows"),
+    );
+    const exeAsset = assets.find((a) => a.name.toLowerCase() === "libre-office.exe");
+    const chosen = zipAsset ?? exeAsset ?? null;
+    const sums = assets.find((a) => a.name.toUpperCase() === "SHA256SUMS.TXT") ?? null;
+
+    const toTuple = (v: string) =>
+      v
+        .split("-")[0]
+        .split(".")
+        .map((n) => Number.parseInt(n, 10) || 0);
+    const curT = toTuple(currentVersion);
+    const latT = toTuple(latestNorm);
+    const updateAvailable =
+      latT[0] > curT[0] ||
+      (latT[0] === curT[0] && latT[1] > curT[1]) ||
+      (latT[0] === curT[0] && latT[1] === curT[1] && latT[2] > curT[2]);
+
+    return {
+      current_version: currentVersion,
+      latest_version: latestNorm,
+      tag_name: data.tag_name,
+      update_available: updateAvailable,
+      release_name: data.name || data.tag_name,
+      release_notes: data.body || "",
+      published_at: data.published_at || "",
+      html_url: data.html_url,
+      asset_name: chosen?.name ?? null,
+      asset_url: chosen?.browser_download_url ?? null,
+      asset_size: chosen?.size ?? null,
+      checksums_url: sums?.browser_download_url ?? null,
+      repo: "AybarsBarut/Libre-Office",
+    };
+  },
+
+  installGithubUpdate: async (info: UpdateCheckResult): Promise<UpdateInstallResult> => {
+    if (!isTauriRuntime()) {
+      throw new Error(
+        "Automatic executable replacement requires running the standalone Windows desktop app.",
+      );
+    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<UpdateInstallResult>("install_github_update", { info });
+  },
+
+  openExternalUrl: async (url: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<void>("open_external_url", { url });
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
 };

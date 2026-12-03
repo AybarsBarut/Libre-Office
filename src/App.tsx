@@ -15,8 +15,14 @@ import { SecurityDrawer } from "./components/overlays/SecurityDrawer";
 import { ConvertModal } from "./components/overlays/ConvertModal";
 import { PrintPreviewModal } from "./components/overlays/PrintPreviewModal";
 import { FindReplaceBar } from "./components/overlays/FindReplaceBar";
+import { UpdateModal } from "./components/overlays/UpdateModal";
+import { ipc, isTauriRuntime } from "./lib/ipc";
 import { useWorkspaceStore } from "./store/workspace";
 import { t } from "./i18n";
+
+function normalizeLocalPath(p?: string | null): string {
+  return (p ?? "").replace(/\//g, "\\").trim().toLowerCase();
+}
 
 export function App() {
   const tabs = useWorkspaceStore((s) => s.tabs);
@@ -31,6 +37,8 @@ export function App() {
   const setFindBarOpen = useWorkspaceStore((s) => s.setFindBarOpen);
   const setPrintPreviewOpen = useWorkspaceStore((s) => s.setPrintPreviewOpen);
   const setSecurityDrawerOpen = useWorkspaceStore((s) => s.setSecurityDrawerOpen);
+  const openFile = useWorkspaceStore((s) => s.openFile);
+  const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
   const openSanitizedCopy = useWorkspaceStore((s) => s.openSanitizedCopy);
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
@@ -38,6 +46,52 @@ export function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+
+    const handleIncomingFiles = async (paths: string[]) => {
+      for (const filePath of paths) {
+        const targetNorm = normalizeLocalPath(filePath);
+        if (!targetNorm) continue;
+        const existing = useWorkspaceStore
+          .getState()
+          .tabs.find((tab) => normalizeLocalPath(tab.doc.source_path) === targetNorm);
+        if (existing) {
+          setActiveTab(existing.id);
+        } else {
+          await openFile(filePath);
+        }
+      }
+    };
+
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+
+    void ipc.takeStartupFiles().then((files) => {
+      if (!disposed && files.length > 0) {
+        void handleIncomingFiles(files);
+      }
+    });
+
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      const disposeFn = await listen<string[]>("open-file-requested", (event) => {
+        if (Array.isArray(event.payload)) {
+          void handleIncomingFiles(event.payload);
+        }
+      });
+      if (disposed) {
+        disposeFn();
+      } else {
+        unlisten = disposeFn;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [openFile, setActiveTab]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -136,6 +190,7 @@ export function App() {
       <SecurityDrawer />
       <ConvertModal />
       <PrintPreviewModal />
+      <UpdateModal />
 
       {/* Loading Indicator */}
       {loading && (

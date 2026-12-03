@@ -67,3 +67,21 @@ npm run typecheck
 npm run test
 npm run build
 ```
+
+## Windows File Associations ("Birlikte Ac" & Default Apps)
+
+Libre-Office registers per-user Windows Explorer associations under `HKCU` (requiring no administrator privileges) for all **29 supported extensions** (`.docx`, `.docm`, `.dotx`, `.doc`, `.odt`, `.rtf`, `.md`, `.markdown`, `.html`, `.htm`, `.txt`, `.log`, `.json`, `.xml`, `.yaml`, `.yml`, `.epub`, `.xlsx`, `.xlsm`, `.xls`, `.xlsb`, `.ods`, `.csv`, `.tsv`, `.pptx`, `.pptm`, `.ppt`, `.odp`, `.pdf`):
+
+- **Automatic on Launch**: Running `libre-office.exe` automatically registers `HKCU\Software\Classes\LibreOffice.Document`, `Applications\libre-office.exe\SupportedTypes`, `OpenWithProgids`, and `RegisteredApplications` so Libre-Office appears in Windows Explorer **"Birlikte ac"** and Windows Settings **Default Apps**.
+- **Single-Instance Tab Forwarding**: Double-clicking additional documents while Libre-Office is open focuses the existing window and opens each document as a new tab without WebView2 lock conflicts.
+- **Manual / CLI Registration**: You can also trigger registration from the Welcome Hub or via PowerShell:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\register-windows-associations.ps1
+  ```
+
+## Built-in GitHub Release Updater
+
+Libre-Office includes a built-in version checker and SHA-256 verified Windows updater backed by GitHub Releases (`AybarsBarut/Libre-Office`):
+
+- Checks `https://api.github.com/repos/AybarsBarut/Libre-Office/releases/latest` on desktop startup or via the TitleBar version badge (`v0.2.0`) and Welcome Hub action bar.
+- Strictly restricts downloads to `https://github.com/AybarsBarut/Libre-Office/` and GitHub release asset CDN hosts, enforces a 150 MB payload cap, verifies `SHA256SUMS.txt` checksums before extraction, and performs an atomic background executable swap and relaunch on Windows.

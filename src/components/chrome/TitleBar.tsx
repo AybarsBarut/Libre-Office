@@ -5,6 +5,7 @@ import {
   Globe,
   Moon,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Sun,
   X,
@@ -28,6 +29,18 @@ export function TitleBar() {
   const theme = useWorkspaceStore((s) => s.theme);
   const toggleTheme = useWorkspaceStore((s) => s.toggleTheme);
   const loading = useWorkspaceStore((s) => s.loading);
+  const appVersion = useWorkspaceStore((s) => s.appVersion);
+  const updateInfo = useWorkspaceStore((s) => s.updateInfo);
+  const updateChecking = useWorkspaceStore((s) => s.updateChecking);
+  const setUpdateModalOpen = useWorkspaceStore((s) => s.setUpdateModalOpen);
+  const checkForUpdates = useWorkspaceStore((s) => s.checkForUpdates);
+
+  const handleOpenUpdateModal = () => {
+    setUpdateModalOpen(true);
+    if (!updateInfo && !updateChecking) {
+      void checkForUpdates(false);
+    }
+  };
 
   const [pathPopoverOpen, setPathPopoverOpen] = useState(false);
   const [quickPath, setQuickPath] = useState("");
@@ -213,6 +226,30 @@ export function TitleBar() {
               }}
             >
               {quarantineList.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleOpenUpdateModal}
+          aria-label={t(language, "checkUpdatesBtn")}
+          title={t(language, "checkUpdatesBtn")}
+          className={`inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2 py-1 text-[11px] font-medium transition ${
+            updateInfo?.update_available
+              ? "border-[var(--accent-primary)] bg-[var(--bg-active)] text-[var(--accent-primary)]"
+              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          }`}
+        >
+          <RefreshCw
+            size={12}
+            strokeWidth={1.75}
+            className={updateChecking ? "animate-spin" : ""}
+          />
+          <span className="tabular-nums">v{appVersion}</span>
+          {updateInfo?.update_available && (
+            <span className="hidden rounded-[var(--radius-pill)] bg-[var(--accent-primary)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--text-on-accent)] xl:inline">
+              {t(language, "updateAvailableBadge")}
             </span>
           )}
         </button>

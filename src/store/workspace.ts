@@ -7,10 +7,11 @@ import type {
   FormatSupportInfo,
   QuarantineEntry,
   SecurityReport,
+  UpdateCheckResult,
   VersionProfile,
 } from "../types/document";
 import { getUiDirection, type UiLanguage } from "../i18n";
-import { ipc, pickOpenFilePath, pickSaveFilePath } from "../lib/ipc";
+import { ipc, isTauriRuntime, pickOpenFilePath, pickSaveFilePath } from "../lib/ipc";
 
 export type RibbonTab = "home" | "insert" | "layout" | "security" | "export";
 
@@ -45,6 +46,13 @@ interface WorkspaceState {
   formats: FormatSupportInfo[];
   quarantineList: QuarantineEntry[];
   toasts: ToastItem[];
+  appVersion: string;
+  updateModalOpen: boolean;
+  updateChecking: boolean;
+  updateInstalling: boolean;
+  updateInfo: UpdateCheckResult | null;
+  updateError: string | null;
+  lastUpdateCheck: string | null;
   wordFormatActions: {
     toggleBold?: () => void;
     toggleItalic?: () => void;
@@ -68,6 +76,7 @@ interface WorkspaceState {
   setConvertModalOpen: (open: boolean) => void;
   setPrintPreviewOpen: (open: boolean) => void;
   setFindBarOpen: (open: boolean) => void;
+  setUpdateModalOpen: (open: boolean) => void;
   setPresentMode: (active: boolean) => void;
   toggleTheme: () => void;
   setLanguage: (lang: UiLanguage) => void;
@@ -97,6 +106,8 @@ interface WorkspaceState {
   deleteQuarantine: (id: string) => Promise<void>;
   sanitizeFromQuarantine: (id: string, destPath: string) => Promise<void>;
   runSelfTest: () => Promise<SecurityReport[]>;
+  checkForUpdates: (silent?: boolean) => Promise<void>;
+  installUpdate: () => Promise<void>;
 
   setActiveTab: (id: string) => void;
   closeTab: (id: string) => void;
@@ -123,6 +134,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   formats: [],
   quarantineList: [],
   toasts: [],
+  appVersion: "0.2.0",
+  updateModalOpen: false,
+  updateChecking: false,
+  updateInstalling: false,
+  updateInfo: null,
+  updateError: null,
+  lastUpdateCheck: null,
   wordFormatActions: {},
 
   setRibbonTab: (ribbonTab) => set({ ribbonTab }),
@@ -133,6 +151,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setConvertModalOpen: (convertModalOpen) => set({ convertModalOpen }),
   setPrintPreviewOpen: (printPreviewOpen) => set({ printPreviewOpen }),
   setFindBarOpen: (findBarOpen) => set({ findBarOpen }),
+  setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
   setPresentMode: (presentMode) => set({ presentMode }),
   toggleTheme: () =>
     set((s) => {
@@ -161,11 +180,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      const [formats, quarantineList] = await Promise.all([
+      const [formats, quarantineList, appVersion] = await Promise.all([
         ipc.listSupportedFormats(),
         ipc.listQuarantineVault(),
+        ipc.getAppVersion().catch(() => "0.2.0"),
       ]);
-      set({ formats, quarantineList });
+      set({ formats, quarantineList, appVersion });
+      if (isTauriRuntime()) {
+        void get().checkForUpdates(true);
+      }
     } catch {
       // Offline / static unit test fallback
     }
@@ -339,6 +362,52 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const reports = await ipc.runSecuritySelfTest();
     get().addToast("success", `Security self-test passed (${reports.length} threat probes verified).`);
     return reports;
+  },
+
+  checkForUpdates: async (silent = false) => {
+    set({ updateChecking: true, updateError: null });
+    try {
+      const info = await ipc.checkForUpdates();
+      set({
+        updateChecking: false,
+        updateInfo: info,
+        appVersion: info.current_version || get().appVersion,
+        lastUpdateCheck: new Date().toISOString(),
+        updateError: null,
+      });
+      if (!silent) {
+        if (info.update_available) {
+          get().addToast("info", `Yeni surum mevcut: v${info.latest_version}`);
+        } else {
+          get().addToast("success", `Libre-Office guncel (v${info.current_version}).`);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ updateChecking: false, updateError: msg });
+      if (!silent) {
+        get().addToast("error", msg);
+      }
+    }
+  },
+
+  installUpdate: async () => {
+    const info = get().updateInfo;
+    if (!info) return;
+    set({ updateInstalling: true, updateError: null });
+    try {
+      const res = await ipc.installGithubUpdate(info);
+      get().addToast(
+        "success",
+        res.sha256_verified
+          ? `${res.message} (SHA-256 verified)`
+          : res.message,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set({ updateInstalling: false, updateError: msg });
+      get().addToast("error", msg);
+    }
   },
 
   setActiveTab: (activeTabId) => set({ activeTabId }),

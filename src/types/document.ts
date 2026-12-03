@@ -360,3 +360,26 @@ export interface CanonicalDocument {
   preservation_mode: "surgical_patch" | "full_rewrite";
   body: DocumentBody;
 }
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  tag_name: string;
+  update_available: boolean;
+  release_name: string;
+  release_notes: string;
+  published_at: string;
+  html_url: string;
+  asset_name?: string | null;
+  asset_url?: string | null;
+  asset_size?: number | null;
+  checksums_url?: string | null;
+  repo: string;
+}
+
+export interface UpdateInstallResult {
+  installed_version: string;
+  sha256_verified: boolean;
+  restarting: boolean;
+  message: string;
+}

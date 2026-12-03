@@ -1,6 +1,7 @@
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use core_model::{
@@ -8,6 +9,36 @@ use core_model::{
     VersionProfile,
 };
 use serde_json::{json, Value};
+use tauri::{Emitter, Manager, State};
+
+mod file_assoc;
+mod updater;
+
+struct StartupFiles(Mutex<Vec<String>>);
+
+fn extract_file_args<I, S>(args: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    args.into_iter()
+        .skip(1)
+        .map(Into::into)
+        .filter(|arg| {
+            let trimmed = arg.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('/') {
+                return false;
+            }
+            let p = Path::new(trimmed);
+            p.is_file()
+                && !p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("exe"))
+                    .unwrap_or(false)
+        })
+        .collect()
+}
 
 #[cfg(windows)]
 mod win_job {
@@ -301,10 +332,109 @@ fn run_security_self_test() -> Result<Vec<SecurityReport>, String> {
     invoke_worker(json!({ "op": "run_security_self_test" }))
 }
 
+#[tauri::command]
+fn take_startup_files(state: State<'_, StartupFiles>) -> Vec<String> {
+    match state.0.lock() {
+        Ok(mut guard) => std::mem::take(&mut *guard),
+        Err(_) => Vec::new(),
+    }
+}
+
+#[tauri::command]
+fn register_file_associations() -> Result<usize, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot locate executable path: {e}"))?;
+    file_assoc::register_per_user_associations(&exe)
+}
+
+#[tauri::command]
+fn unregister_file_associations() -> Result<(), String> {
+    file_assoc::unregister_per_user_associations()
+}
+
+#[tauri::command]
+fn open_default_apps_settings() -> Result<(), String> {
+    file_assoc::open_default_apps_settings()
+}
+
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<updater::UpdateCheckResult, String> {
+    tauri::async_runtime::spawn_blocking(updater::check_latest_release)
+        .await
+        .map_err(|e| format!("Update check worker panicked: {e}"))?
+}
+
+#[tauri::command]
+async fn install_github_update(
+    app: tauri::AppHandle,
+    info: updater::UpdateCheckResult,
+) -> Result<updater::UpdateInstallResult, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        updater::stage_and_launch_windows_update(&info)
+    })
+    .await
+    .map_err(|e| format!("Update installer worker panicked: {e}"))??;
+
+    if result.restarting {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(350));
+            app.exit(0);
+        });
+    }
+
+    Ok(result)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    updater::open_release_url(&url)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let initial_files = extract_file_args(std::env::args());
+
     tauri::Builder::default()
+        .manage(StartupFiles(Mutex::new(initial_files)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let files = extract_file_args(args);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+            if !files.is_empty() {
+                if let Some(state) = app.try_state::<StartupFiles>() {
+                    if let Ok(mut guard) = state.0.lock() {
+                        for f in &files {
+                            if !guard.contains(f) {
+                                guard.push(f.clone());
+                            }
+                        }
+                    }
+                }
+                let _ = app.emit("open-file-requested", files);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
+        .setup(|_app| {
+            #[cfg(windows)]
+            if let Ok(exe) = std::env::current_exe() {
+                if exe
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.eq_ignore_ascii_case("libre-office.exe"))
+                    .unwrap_or(false)
+                {
+                    let _ = file_assoc::register_per_user_associations(&exe);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             open_document,
             open_sanitized_copy,
@@ -318,6 +448,14 @@ pub fn run() {
             sanitize_quarantine_entry,
             list_supported_formats,
             run_security_self_test,
+            take_startup_files,
+            register_file_associations,
+            unregister_file_associations,
+            open_default_apps_settings,
+            get_app_version,
+            check_for_updates,
+            install_github_update,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Libre-Office Tauri host");
