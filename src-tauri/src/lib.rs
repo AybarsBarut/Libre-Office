@@ -173,24 +173,45 @@ fn invoke_worker<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T, St
             .map_err(|e| format!("Failed writing request to worker: {e}"))?;
     }
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // Drain stdout/stderr concurrently. Without this the worker blocks on a full
+    // pipe buffer (64 KiB) for large documents while we wait for it to exit.
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stdout_pipe.as_mut() {
+            let _ = std::io::Read::read_to_end(p, &mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stderr_pipe.as_mut() {
+            let _ = std::io::Read::read_to_end(p, &mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         match child.try_wait() {
             Ok(Some(_status)) => break,
             Ok(None) => {
                 if Instant::now() > deadline {
                     let _ = child.kill();
-                    return Err("Sandbox worker execution timed out after 30s (document isolated).".to_string());
+                    let _ = child.wait();
+                    return Err("Sandbox worker execution timed out after 60s (document isolated).".to_string());
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(10));
             }
             Err(e) => return Err(format!("Worker wait error: {e}")),
         }
     }
 
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    let val: Value = serde_json::from_slice(&output.stdout).map_err(|e| {
-        let err_txt = String::from_utf8_lossy(&output.stderr);
+    let stdout_bytes = stdout_reader.join().unwrap_or_default();
+    let stderr_bytes = stderr_reader.join().unwrap_or_default();
+    let val: Value = serde_json::from_slice(&stdout_bytes).map_err(|e| {
+        let err_txt = String::from_utf8_lossy(&stderr_bytes);
         format!("Invalid JSON from sandbox worker: {e} ({err_txt})")
     })?;
 
@@ -207,7 +228,7 @@ fn invoke_worker<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T, St
     serde_json::from_value(data).map_err(|e| format!("Failed to decode worker response: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_document(path: String) -> Result<CanonicalDocument, String> {
     invoke_worker(json!({
         "op": "open_document",
@@ -216,7 +237,7 @@ fn open_document(path: String) -> Result<CanonicalDocument, String> {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_sanitized_copy(path: String, dest_path: String) -> Result<CanonicalDocument, String> {
     invoke_worker(json!({
         "op": "open_sanitized_copy",
@@ -225,7 +246,7 @@ fn open_sanitized_copy(path: String, dest_path: String) -> Result<CanonicalDocum
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_new_document(
     kind: DocumentKind,
     format: FormatId,
@@ -243,7 +264,7 @@ fn create_new_document(
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_document(
     doc: CanonicalDocument,
     target_path: String,
@@ -257,7 +278,7 @@ fn save_document(
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn unlock_document_protection(
     path: String,
     dest_path: Option<String>,
@@ -271,7 +292,7 @@ fn unlock_document_protection(
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn convert_document(
     source_path: String,
     target_format: FormatId,
@@ -287,7 +308,7 @@ fn convert_document(
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn convert_in_memory(
     doc: CanonicalDocument,
     target_format: FormatId,
@@ -303,17 +324,17 @@ fn convert_in_memory(
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_quarantine_vault() -> Result<Vec<QuarantineEntry>, String> {
     invoke_worker(json!({ "op": "list_quarantine" }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_quarantine_entry(id: String) -> Result<bool, String> {
     invoke_worker(json!({ "op": "delete_quarantine", "id": id }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn sanitize_quarantine_entry(id: String, dest_path: String) -> Result<CanonicalDocument, String> {
     invoke_worker(json!({
         "op": "sanitize_quarantine_entry",
@@ -322,17 +343,17 @@ fn sanitize_quarantine_entry(id: String, dest_path: String) -> Result<CanonicalD
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_supported_formats() -> Result<Vec<FormatSupportInfo>, String> {
     invoke_worker(json!({ "op": "list_formats" }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn run_security_self_test() -> Result<Vec<SecurityReport>, String> {
     invoke_worker(json!({ "op": "run_security_self_test" }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn take_startup_files(state: State<'_, StartupFiles>) -> Vec<String> {
     match state.0.lock() {
         Ok(mut guard) => std::mem::take(&mut *guard),
@@ -340,23 +361,23 @@ fn take_startup_files(state: State<'_, StartupFiles>) -> Vec<String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn register_file_associations() -> Result<usize, String> {
     let exe = std::env::current_exe().map_err(|e| format!("Cannot locate executable path: {e}"))?;
     file_assoc::register_per_user_associations(&exe)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn unregister_file_associations() -> Result<(), String> {
     file_assoc::unregister_per_user_associations()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_default_apps_settings() -> Result<(), String> {
     file_assoc::open_default_apps_settings()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
@@ -389,7 +410,7 @@ async fn install_github_update(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_external_url(url: String) -> Result<(), String> {
     updater::open_release_url(&url)
 }
