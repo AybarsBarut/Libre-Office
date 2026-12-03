@@ -18,11 +18,14 @@
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,
-        "decorations": true
+        "decorations": true,
+        "visible": true,
+        "center": true,
+        "focus": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self' http://tauri.localhost; script-src 'self' http://tauri.localhost; worker-src 'self' http://tauri.localhost blob:; style-src 'self' http://tauri.localhost 'unsafe-inline'; img-src 'self' http://tauri.localhost data: blob:; font-src 'self' http://tauri.localhost data:; connect-src 'self' ipc: http://ipc.localhost http://tauri.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {
