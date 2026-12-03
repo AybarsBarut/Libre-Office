@@ -52,9 +52,11 @@ Prerequisites: Rust (`rustc` / `cargo`), Node.js (`npm`), and Windows Edge WebVi
 # Install frontend dependencies
 npm install
 
-# Build isolated Rust parser/scanner worker & full Tauri desktop binary
-cargo build -p sandbox-worker
-cargo build --manifest-path src-tauri/Cargo.toml
+# Build isolated Rust parser/scanner worker & standalone Windows release binary
+npm run build:windows
+
+# Run standalone Windows desktop app directly (no localhost / dev server required)
+.\target\release\libre-office.exe
 
 # Run all Rust workspace tests & Clippy lints
 cargo test --workspace --exclude libre-office
@@ -64,7 +66,4 @@ cargo clippy --workspace --all-targets
 npm run typecheck
 npm run test
 npm run build
-
-# Launch full desktop application in dev mode
-npm run tauri dev
 ```
