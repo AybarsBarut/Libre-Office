@@ -19,9 +19,10 @@ pub fn sanitize_bytes(bytes: &[u8], format: FormatId) -> Result<(Vec<u8>, Vec<St
         | FormatId::Xlsm
         | FormatId::Pptx
         | FormatId::Pptm => sanitize_ooxml(bytes),
-        FormatId::Odt | FormatId::Ods | FormatId::Odp => sanitize_odf(bytes),
+        FormatId::Odt | FormatId::Ods | FormatId::Odp | FormatId::Odg => sanitize_odf(bytes),
         FormatId::Rtf => sanitize_rtf(bytes),
         FormatId::Html => sanitize_html(bytes),
+        FormatId::Svg => sanitize_svg(bytes),
         _ => Ok((bytes.to_vec(), Vec::new())),
     }
 }
@@ -377,4 +378,38 @@ pub fn sanitize_html(bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
     }
 
     Ok((html.into_bytes(), actions))
+}
+
+/// Sanitizes SVG vector graphics by stripping scripts, foreignObject, DOM event handlers, and script URIs while preserving vector shapes.
+pub fn sanitize_svg(bytes: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+    let mut svg = String::from_utf8_lossy(bytes).to_string();
+    let mut actions = Vec::new();
+
+    let patterns = [
+        (r"(?is)<\s*script\b[^>]*>.*?<\s*/\s*script\s*>", "Removed SVG <script> block"),
+        (r"(?is)<\s*script\b[^>]*>", "Removed unclosed SVG <script> tag"),
+        (r"(?is)<\s*foreignobject\b[^>]*>.*?<\s*/\s*foreignobject\s*>", "Removed SVG <foreignObject> block"),
+        (r"(?is)<\s*(iframe|object|embed|applet)\b[^>]*>.*?<\s*/\s*(iframe|object|embed|applet)\s*>", "Removed embedded active element"),
+        (r#"(?is)([\s/]+)(on[a-z]+|srcdoc)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#, "Removed SVG inline event handler"),
+        (r"(?i)(javascript\s*:|vbscript\s*:|data\s*:\s*text/html)", "Neutralized SVG script URI scheme"),
+    ];
+
+    for _pass in 0..4 {
+        let before = svg.clone();
+        for (pat, label) in patterns {
+            let re = Regex::new(pat).expect("valid regex");
+            let next = re.replace_all(&svg, "").to_string();
+            if next != svg {
+                if !actions.iter().any(|a| a == label) {
+                    actions.push(label.to_string());
+                }
+                svg = next;
+            }
+        }
+        if svg == before {
+            break;
+        }
+    }
+
+    Ok((svg.into_bytes(), actions))
 }

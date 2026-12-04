@@ -31,6 +31,7 @@ const VERSION_LABELS: Record<VersionProfile, string> = {
   power_point2007: "PowerPoint 2007 (OOXML)",
   power_point2013_365: "PowerPoint 2013-365 (OOXML)",
   power_point97_2003: "PowerPoint 97-2003 (OLE2)",
+  svg1_1: "SVG 1.1 Vector Drawing",
   pdf1_4: "PDF 1.4",
   pdf1_7: "PDF 1.7 (ISO 32000-1)",
   pdf2_0: "PDF 2.0 (ISO 32000-2)",
@@ -48,7 +49,7 @@ export function getFormatExtension(format: FormatId): string {
 
 const WORD_EXPORTS: FormatId[] = ["docx", "odt", "rtf", "markdown", "html", "txt", "pdf"];
 const SHEET_EXPORTS: FormatId[] = ["xlsx", "ods", "csv", "tsv", "html", "pdf"];
-const PRES_EXPORTS: FormatId[] = ["pptx", "odp", "html", "pdf"];
+const PRES_EXPORTS: FormatId[] = ["pptx", "odp", "odg", "svg", "html", "pdf"];
 
 export const FALLBACK_FORMATS: FormatSupportInfo[] = [
   {
@@ -184,6 +185,30 @@ export const FALLBACK_FORMATS: FormatSupportInfo[] = [
     convertible_to: PRES_EXPORTS,
   },
   {
+    format: "odg",
+    kind: "presentation",
+    extension: "odg",
+    label: "OpenDocument Drawing (ODF)",
+    can_read: true,
+    can_edit_surgical: true,
+    can_create: true,
+    can_unlock_protection: true,
+    available_versions: ["odf1_3", "odf1_2"],
+    convertible_to: PRES_EXPORTS,
+  },
+  {
+    format: "svg",
+    kind: "presentation",
+    extension: "svg",
+    label: "Scalable Vector Graphics (SVG)",
+    can_read: true,
+    can_edit_surgical: false,
+    can_create: true,
+    can_unlock_protection: false,
+    available_versions: ["svg1_1"],
+    convertible_to: PRES_EXPORTS,
+  },
+  {
     format: "pdf",
     kind: "pdf",
     extension: "pdf",
@@ -202,7 +227,7 @@ type FamilyChoice = "word" | "spreadsheet" | "presentation" | "pdf";
 const FAMILY_OPTIONS: { id: FamilyChoice; label: string }[] = [
   { id: "word", label: "Word & Text" },
   { id: "spreadsheet", label: "Spreadsheet" },
-  { id: "presentation", label: "Presentation" },
+  { id: "presentation", label: "Presentation & Draw" },
   { id: "pdf", label: "PDF" },
 ];
 

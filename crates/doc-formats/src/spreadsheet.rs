@@ -96,6 +96,8 @@ pub fn read_spreadsheet(
                         display,
                         style: CellStyle::default(),
                         dirty: false,
+                        comment: None,
+                        link_url: None,
                     });
                 }
             }
@@ -111,6 +113,10 @@ pub fn read_spreadsheet(
             merged_ranges: Vec::new(),
             protected: *sheet_protected_flags.get(&s_idx).unwrap_or(&false),
             cells,
+            conditional_rules: Vec::new(),
+            charts: Vec::new(),
+            validations: Vec::new(),
+            auto_filter_range: None,
         };
         evaluate_sheet_formulas(&mut sheet);
         sheets.push(sheet);
@@ -126,6 +132,10 @@ pub fn read_spreadsheet(
             merged_ranges: Vec::new(),
             protected: false,
             cells: Vec::new(),
+            conditional_rules: Vec::new(),
+            charts: Vec::new(),
+            validations: Vec::new(),
+            auto_filter_range: None,
         });
     }
 
@@ -150,6 +160,7 @@ pub fn read_spreadsheet(
         body: DocumentBody::Spreadsheet(SpreadsheetBody {
             sheets,
             active_sheet_index: 0,
+            named_ranges: BTreeMap::new(),
         }),
     })
 }
@@ -199,6 +210,8 @@ fn read_delimited(
                 formula: None,
                 style: CellStyle::default(),
                 dirty: false,
+                comment: None,
+                link_url: None,
             });
         }
     }
@@ -225,8 +238,13 @@ fn read_delimited(
                 merged_ranges: Vec::new(),
                 protected: false,
                 cells,
+                conditional_rules: Vec::new(),
+                charts: Vec::new(),
+                validations: Vec::new(),
+                auto_filter_range: None,
             }],
             active_sheet_index: 0,
+            named_ranges: BTreeMap::new(),
         }),
     })
 }
@@ -309,7 +327,7 @@ fn serialize_xlsx_inline_cell(coord: &str, cell: &CellData) -> String {
     }
 }
 
-/// Writes a fresh `.xlsx` workbook using `rust_xlsxwriter`.
+/// Writes a fresh `.xlsx` workbook using `rust_xlsxwriter` with styles, widths, freezes, and merged ranges.
 pub fn create_xlsx(body: &SpreadsheetBody) -> Result<Vec<u8>, String> {
     let mut wb = Workbook::new();
     for sheet in &body.sheets {
@@ -318,6 +336,12 @@ pub fn create_xlsx(body: &SpreadsheetBody) -> Result<Vec<u8>, String> {
         if sheet.frozen_rows > 0 || sheet.frozen_cols > 0 {
             let _ = ws.set_freeze_panes(sheet.frozen_rows, sheet.frozen_cols as u16);
         }
+        for (col_idx, px_w) in &sheet.col_widths {
+            let _ = ws.set_column_width(*col_idx as u16, (*px_w / 7.5).max(4.0));
+        }
+        for (row_idx, px_h) in &sheet.row_heights {
+            let _ = ws.set_row_height(*row_idx, (*px_h * 0.75).max(12.0));
+        }
         for cell in &sheet.cells {
             let mut fmt = Format::new();
             if cell.style.bold {
@@ -325,6 +349,68 @@ pub fn create_xlsx(body: &SpreadsheetBody) -> Result<Vec<u8>, String> {
             }
             if cell.style.italic {
                 fmt = fmt.set_italic();
+            }
+            if cell.style.underline {
+                fmt = fmt.set_underline(rust_xlsxwriter::FormatUnderline::Single);
+            }
+            if cell.style.strike {
+                fmt = fmt.set_font_strikethrough();
+            }
+            if cell.style.wrap_text {
+                fmt = fmt.set_text_wrap();
+            }
+            if let Some(ff) = &cell.style.font_family {
+                fmt = fmt.set_font_name(ff);
+            }
+            if let Some(fs) = cell.style.font_size_pt {
+                fmt = fmt.set_font_size(fs);
+            }
+            if let Some(tc) = &cell.style.text_color {
+                if let Ok(rgb) = u32::from_str_radix(tc.trim_start_matches('#'), 16) {
+                    fmt = fmt.set_font_color(rgb);
+                }
+            }
+            if let Some(bg) = &cell.style.background_color {
+                if let Ok(rgb) = u32::from_str_radix(bg.trim_start_matches('#'), 16) {
+                    fmt = fmt.set_background_color(rgb);
+                }
+            }
+            if let Some(align) = cell.style.align {
+                fmt = match align {
+                    core_model::TextAlign::Left => fmt.set_align(rust_xlsxwriter::FormatAlign::Left),
+                    core_model::TextAlign::Center => fmt.set_align(rust_xlsxwriter::FormatAlign::Center),
+                    core_model::TextAlign::Right => fmt.set_align(rust_xlsxwriter::FormatAlign::Right),
+                    core_model::TextAlign::Justify => fmt.set_align(rust_xlsxwriter::FormatAlign::Justify),
+                };
+            }
+            if let Some(nf) = &cell.style.number_format {
+                let num_fmt = match nf.as_str() {
+                    "percent" => "0.00%",
+                    "currency_try" => "#,##0.00 \"TRY\"",
+                    "currency_usd" => "$#,##0.00",
+                    "currency_eur" => "€#,##0.00",
+                    "accounting" => "_($* #,##0.00_)",
+                    "scientific" => "0.00E+00",
+                    "number" => "#,##0.00",
+                    "date" => "yyyy-mm-dd",
+                    other => other,
+                };
+                if nf != "general" {
+                    fmt = fmt.set_num_format(num_fmt);
+                }
+            }
+            if let Some(border) = &cell.style.border {
+                match border.as_str() {
+                    "all" | "outside" => fmt = fmt.set_border(rust_xlsxwriter::FormatBorder::Thin),
+                    "thick" => fmt = fmt.set_border(rust_xlsxwriter::FormatBorder::Medium),
+                    "bottom" => fmt = fmt.set_border_bottom(rust_xlsxwriter::FormatBorder::Thin),
+                    "top_bottom" => {
+                        fmt = fmt
+                            .set_border_top(rust_xlsxwriter::FormatBorder::Thin)
+                            .set_border_bottom(rust_xlsxwriter::FormatBorder::Double);
+                    }
+                    _ => {}
+                }
             }
             if let Some(formula) = &cell.formula {
                 let f = if formula.starts_with('=') { formula.clone() } else { format!("={formula}") };
@@ -347,6 +433,19 @@ pub fn create_xlsx(body: &SpreadsheetBody) -> Result<Vec<u8>, String> {
                     }
                 }
             }
+            if let Some(comment) = &cell.comment {
+                let _ = ws.insert_note(cell.row, cell.col as u16, &rust_xlsxwriter::Note::new(comment));
+            }
+        }
+        for mr in &sheet.merged_ranges {
+            let _ = ws.merge_range(
+                mr.start_row,
+                mr.start_col as u16,
+                mr.end_row,
+                mr.end_col as u16,
+                "",
+                &Format::new(),
+            );
         }
     }
     wb.save_to_buffer().map_err(|e| format!("Failed to serialize XLSX: {e}"))

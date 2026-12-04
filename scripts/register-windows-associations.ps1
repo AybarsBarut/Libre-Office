@@ -14,7 +14,7 @@ $Extensions = @(
   ".md", ".markdown", ".html", ".htm", ".txt", ".log",
   ".json", ".xml", ".yaml", ".yml", ".epub",
   ".xlsx", ".xlsm", ".xls", ".xlsb", ".ods", ".csv", ".tsv",
-  ".pptx", ".pptm", ".ppt", ".odp", ".pdf"
+  ".pptx", ".pptm", ".ppt", ".odp", ".odg", ".svg", ".pdf"
 )
 
 if (-not ("Win32.ShellNotify" -as [type])) {
@@ -95,7 +95,7 @@ New-Item -Path $SupportedKey -Force | Out-Null
 $CapKey = "HKCU:\$CapRelPath"
 New-Item -Path $CapKey -Force | Out-Null
 Set-ItemProperty -Path $CapKey -Name "ApplicationName" -Value $AppName
-Set-ItemProperty -Path $CapKey -Name "ApplicationDescription" -Value "Universal sandbox-isolated document viewer, editor, and converter for 29 office, PDF, and text formats."
+Set-ItemProperty -Path $CapKey -Name "ApplicationDescription" -Value "Universal sandbox-isolated document viewer, editor, and converter for 31 office, PDF, vector, and text formats."
 
 New-Item -Path "HKCU:\Software\Libre-Office\DefaultIcon" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Libre-Office\DefaultIcon" -Name "(Default)" -Value $IconSpec

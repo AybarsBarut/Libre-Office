@@ -7,6 +7,7 @@ export function FindReplaceBar() {
   const open = useWorkspaceStore((s) => s.findBarOpen);
   const setOpen = useWorkspaceStore((s) => s.setFindBarOpen);
   const wordFormatActions = useWorkspaceStore((s) => s.wordFormatActions);
+  const editorActions = useWorkspaceStore((s) => s.editorActions);
   const language = useWorkspaceStore((s) => s.language);
 
   const [findQuery, setFindQuery] = useState("");
@@ -23,15 +24,31 @@ export function FindReplaceBar() {
 
   if (!open) return null;
 
+  const dispatchFind = (query: string, replaceWith?: string, replaceAll?: boolean) => {
+    const handler = editorActions.findReplace as
+      | ((q: string, r?: string, all?: boolean) => void)
+      | undefined;
+    if (handler) {
+      handler(query, replaceWith, replaceAll);
+      return;
+    }
+    wordFormatActions.findText?.(query, replaceWith, replaceAll);
+  };
+
   const handleFind = (e: FormEvent) => {
     e.preventDefault();
     if (!findQuery) return;
-    wordFormatActions.findText?.(findQuery);
+    dispatchFind(findQuery);
+  };
+
+  const handleReplace = () => {
+    if (!findQuery) return;
+    dispatchFind(findQuery, replaceQuery, false);
   };
 
   const handleReplaceAll = () => {
     if (!findQuery) return;
-    wordFormatActions.findText?.(findQuery, replaceQuery, true);
+    dispatchFind(findQuery, replaceQuery, true);
   };
 
   return (
@@ -80,6 +97,15 @@ export function FindReplaceBar() {
           className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
         >
           Find
+        </button>
+
+        <button
+          type="button"
+          disabled={!findQuery}
+          onClick={handleReplace}
+          className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+        >
+          Replace
         </button>
 
         <button

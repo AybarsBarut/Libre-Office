@@ -28,6 +28,7 @@ pub fn sniff_magic(bytes: &[u8], expected_format: Option<FormatId>) -> (MagicAna
     let is_rtf = trimmed.starts_with(b"{\\rtf");
     let lower_head = String::from_utf8_lossy(&trimmed[..trimmed.len().min(512)]).to_ascii_lowercase();
     let is_html = lower_head.contains("<!doctype html") || lower_head.contains("<html") || lower_head.contains("<script");
+    let is_svg = lower_head.contains("<svg");
 
     let is_executable_or_script = is_pe || is_elf || is_macho || is_shebang;
 
@@ -43,6 +44,8 @@ pub fn sniff_magic(bytes: &[u8], expected_format: Option<FormatId>) -> (MagicAna
         "application/x-ole-storage"
     } else if is_rtf {
         "application/rtf"
+    } else if is_svg && !is_html {
+        "image/svg+xml"
     } else if is_html {
         "text/html"
     } else {
@@ -79,7 +82,8 @@ pub fn sniff_magic(bytes: &[u8], expected_format: Option<FormatId>) -> (MagicAna
 
     let extension_mismatch = match expected_format {
         Some(FormatId::Pdf) => !is_pdf && !bytes.is_empty(),
-        Some(FormatId::Docx | FormatId::Docm | FormatId::Dotx | FormatId::Odt | FormatId::Xlsx | FormatId::Xlsm | FormatId::Ods | FormatId::Pptx | FormatId::Pptm | FormatId::Odp | FormatId::Epub) => !is_zip && !bytes.is_empty(),
+        Some(FormatId::Docx | FormatId::Docm | FormatId::Dotx | FormatId::Odt | FormatId::Xlsx | FormatId::Xlsm | FormatId::Ods | FormatId::Pptx | FormatId::Pptm | FormatId::Odp | FormatId::Odg | FormatId::Epub) => !is_zip && !bytes.is_empty(),
+        Some(FormatId::Svg) => !is_svg && !bytes.is_empty(),
         Some(FormatId::Doc | FormatId::Xls | FormatId::Ppt) => !is_ole2 && !bytes.is_empty(),
         Some(FormatId::Rtf) => !is_rtf && !bytes.is_empty(),
         _ => false,

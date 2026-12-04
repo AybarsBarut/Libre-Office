@@ -24,6 +24,7 @@ test("Libre-Office full E2E suite: Welcome, Word, Convert, Spreadsheet, Quaranti
 
   const prose = page.locator(".ProseMirror");
   await expect(prose).toBeVisible();
+  await expect(page.getByLabel("Font Family")).toBeVisible();
   await prose.click();
   await prose.type("Libre-Office surgical round-trip preserves layout and Turkish characters: ğüşiöç.");
   await page.screenshot({ path: path.join(ARTIFACT_DIR, "qa_02_word_editor.png") });
@@ -38,13 +39,26 @@ test("Libre-Office full E2E suite: Welcome, Word, Convert, Spreadsheet, Quaranti
   await page.getByRole("button", { name: /Convert Now|Şimdi Dönüştür/i }).click();
   await page.waitForTimeout(900);
 
-  // 4. Create Spreadsheet and evaluate formula
+  // 4. Create Spreadsheet and verify Extreme Excel Ribbon (Formulas & Data)
   await page.getByRole("button", { name: /Yeni Belge|New Document/i }).first().click();
   await page.locator("#new-doc-title").fill("Budget 2026");
   await page.getByRole("button", { name: "Spreadsheet", exact: true }).click();
   await page.getByRole("button", { name: /Belge Oluştur|Create Document/i }).click();
-  await expect(page.getByText("fx")).toBeVisible();
+  await expect(page.getByText("fx").first()).toBeVisible();
+  await page.getByRole("tab", { name: /Formüller|Formulas/i }).click();
+  await expect(page.getByRole("button", { name: /Insert Function \(fx\)/i })).toBeVisible();
+  await page.getByRole("tab", { name: /Veri|Data/i }).click();
+  await expect(page.getByRole("button", { name: /Goal Seek/i })).toBeVisible();
   await page.screenshot({ path: path.join(ARTIFACT_DIR, "qa_03_spreadsheet.png") });
+
+  // 4b. Create Vector Draw (.odg) document and verify Draw Ribbon + Shapes Dock
+  await page.getByRole("button", { name: /Yeni Belge|New Document/i }).first().click();
+  await page.locator("#new-doc-title").fill("Architecture Diagram");
+  await page.getByRole("button", { name: "Presentation & Draw", exact: true }).click();
+  await page.locator("#new-doc-format").selectOption("odg");
+  await page.getByRole("button", { name: /Belge Oluştur|Create Document/i }).click();
+  await page.getByRole("tab", { name: /Çizim|Draw/i }).click();
+  await expect(page.getByRole("button", { name: /Shapes & Connectors Dock/i })).toBeVisible();
 
   // 5. Open Locked DOCX and unlock Read-Only protection
   const lockedDocxPath = path.resolve("tests/fixtures/locked_contract.docx");
@@ -70,7 +84,10 @@ test("Libre-Office full E2E suite: Welcome, Word, Convert, Spreadsheet, Quaranti
     .getByRole("button", { name: /Temizle ve Güvenli Kopya Aç|Sanitize & Open Safe Copy/i })
     .click();
   await page.waitForTimeout(1000);
-  await expect(page.getByText(/Protected Sandbox|Korumalı Kum Havuzu/i).first()).toBeVisible();
+  await expect(page.getByText(/Secure Sandbox|Protected Sandbox|Korumalı Kum Havuzu/i).first()).toBeVisible();
+  await page.getByRole("tab", { name: /Erişilebilirlik|Accessibility/i }).click();
+  await page.getByRole("button", { name: /Accessibility Check/i }).click();
+  await expect(page.getByText(/Accessibility Check|Acrobat Accessibility/i).first()).toBeVisible();
 
   // 7. Toggle Dark Mode & Switch UI to Arabic (RTL)
   await page.getByRole("button", { name: /Tema|Theme/i }).first().click();

@@ -36,6 +36,8 @@ pub enum FormatId {
     Pptm,
     Ppt,
     Odp,
+    Odg,
+    Svg,
     Pdf,
 }
 
@@ -64,6 +66,8 @@ impl FormatId {
             Self::Pptm => "pptm",
             Self::Ppt => "ppt",
             Self::Odp => "odp",
+            Self::Odg => "odg",
+            Self::Svg => "svg",
             Self::Pdf => "pdf",
         }
     }
@@ -93,6 +97,8 @@ impl FormatId {
             "pptm" => Some(Self::Pptm),
             "ppt" => Some(Self::Ppt),
             "odp" => Some(Self::Odp),
+            "odg" => Some(Self::Odg),
+            "svg" => Some(Self::Svg),
             "pdf" => Some(Self::Pdf),
             _ => None,
         }
@@ -114,7 +120,9 @@ impl FormatId {
             Self::Xlsx | Self::Xlsm | Self::Xls | Self::Xlsb | Self::Ods | Self::Csv | Self::Tsv => {
                 DocumentKind::Spreadsheet
             }
-            Self::Pptx | Self::Pptm | Self::Ppt | Self::Odp => DocumentKind::Presentation,
+            Self::Pptx | Self::Pptm | Self::Ppt | Self::Odp | Self::Odg | Self::Svg => {
+                DocumentKind::Presentation
+            }
             Self::Pdf => DocumentKind::Pdf,
         }
     }
@@ -145,6 +153,7 @@ pub enum VersionProfile {
     PowerPoint2007,
     PowerPoint2013_365,
     PowerPoint97_2003,
+    Svg1_1,
     Pdf1_4,
     Pdf1_7,
     Pdf2_0,
@@ -177,6 +186,7 @@ impl VersionProfile {
             Self::PowerPoint2007 => "PowerPoint 2007 (OOXML)",
             Self::PowerPoint2013_365 => "PowerPoint 2013-365 (OOXML)",
             Self::PowerPoint97_2003 => "PowerPoint 97-2003 (OLE2)",
+            Self::Svg1_1 => "SVG 1.1 Vector Drawing",
             Self::Pdf1_4 => "PDF 1.4",
             Self::Pdf1_7 => "PDF 1.7 (ISO 32000-1)",
             Self::Pdf2_0 => "PDF 2.0 (ISO 32000-2)",
@@ -200,7 +210,8 @@ impl VersionProfile {
         match format {
             FormatId::Docx | FormatId::Docm | FormatId::Dotx => Self::Word2021_365,
             FormatId::Doc => Self::Word97_2003,
-            FormatId::Odt | FormatId::Ods | FormatId::Odp => Self::Odf1_3,
+            FormatId::Odt | FormatId::Ods | FormatId::Odp | FormatId::Odg => Self::Odf1_3,
+            FormatId::Svg => Self::Svg1_1,
             FormatId::Rtf => Self::Rtf1_9,
             FormatId::Markdown => Self::CommonMark,
             FormatId::Html | FormatId::Epub => Self::Html5,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
-import { Node } from "@tiptap/core";
+import { Extension, Node } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Paragraph from "@tiptap/extension-paragraph";
 import Heading from "@tiptap/extension-heading";
@@ -19,13 +19,15 @@ import TableCell from "@tiptap/extension-table-cell";
 import Image from "@tiptap/extension-image";
 import Link from "@tiptap/extension-link";
 import {
+  AlignLeft,
+  AlignRight,
   FileText,
+  Languages,
+  ListTree,
   Lock,
   ShieldCheck,
   Unlock,
-  AlignLeft,
-  AlignRight,
-  Languages,
+  X,
 } from "lucide-react";
 import type {
   CanonicalDocument,
@@ -45,6 +47,38 @@ import { t } from "../../i18n";
 
 const MM_TO_PX = 96 / 25.4;
 
+const SAFE_LINK_RE = /^(https?:\/\/|mailto:|#)/i;
+
+function isSafeHyperlink(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  return SAFE_LINK_RE.test(trimmed);
+}
+
+const FontSizeExtension = Extension.create({
+  name: "fontSize",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["textStyle"],
+        attributes: {
+          fontSizePt: {
+            default: null,
+            parseHTML: (element: HTMLElement) => {
+              const raw = element.style.fontSize;
+              if (!raw) return null;
+              const num = Number.parseFloat(raw);
+              return Number.isFinite(num) ? num : null;
+            },
+            renderHTML: (attributes: Record<string, unknown>) =>
+              attributes.fontSizePt ? { style: `font-size: ${Number(attributes.fontSizePt)}pt` } : {},
+          },
+        },
+      },
+    ];
+  },
+});
+
 const OriginParagraph = Paragraph.extend({
   addAttributes() {
     return {
@@ -60,6 +94,24 @@ const OriginParagraph = Paragraph.extend({
         parseHTML: (element: HTMLElement) => element.getAttribute("dir"),
         renderHTML: (attributes: Record<string, unknown>) =>
           attributes.dir ? { dir: String(attributes.dir) } : {},
+      },
+      indentLeftPt: {
+        default: null,
+        parseHTML: (element: HTMLElement) => {
+          const pl = element.style.paddingLeft;
+          return pl ? Number.parseFloat(pl) || null : null;
+        },
+        renderHTML: (attributes: Record<string, unknown>) =>
+          attributes.indentLeftPt ? { style: `padding-left: ${Number(attributes.indentLeftPt)}pt` } : {},
+      },
+      lineSpacing: {
+        default: null,
+        parseHTML: (element: HTMLElement) => {
+          const lh = element.style.lineHeight;
+          return lh ? Number.parseFloat(lh) || null : null;
+        },
+        renderHTML: (attributes: Record<string, unknown>) =>
+          attributes.lineSpacing ? { style: `line-height: ${Number(attributes.lineSpacing)}` } : {},
       },
     };
   },
@@ -114,6 +166,22 @@ const OriginTableCell = TableCell.extend({
         parseHTML: (element: HTMLElement) => element.style.backgroundColor || null,
         renderHTML: (attributes: Record<string, unknown>) =>
           attributes.background ? { style: `background-color: ${String(attributes.background)}` } : {},
+      },
+    };
+  },
+});
+
+const ResizableImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      widthPct: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute("data-width-pct"),
+        renderHTML: (attributes: Record<string, unknown>) =>
+          attributes.widthPct
+            ? { "data-width-pct": String(attributes.widthPct), style: `width: ${String(attributes.widthPct)}%; max-width: 100%; height: auto;` }
+            : { style: "max-width: 100%; height: auto;" },
       },
     };
   },
@@ -191,10 +259,11 @@ function runToTiptapNodes(run: TextRun): JSONContent[] {
   if (s.superscript) marks.push({ type: "superscript" });
   if (s.subscript) marks.push({ type: "subscript" });
   if (s.highlight) marks.push({ type: "highlight", attrs: { color: s.highlight } });
-  if (s.font_family || s.color) {
-    const textStyleAttrs: Record<string, string> = {};
+  if (s.font_family || s.color || s.font_size_pt) {
+    const textStyleAttrs: Record<string, unknown> = {};
     if (s.font_family) textStyleAttrs.fontFamily = s.font_family;
     if (s.color) textStyleAttrs.color = s.color;
+    if (s.font_size_pt) textStyleAttrs.fontSizePt = s.font_size_pt;
     marks.push({ type: "textStyle", attrs: textStyleAttrs });
   }
   if (s.link_url) {
@@ -243,6 +312,8 @@ function paragraphToTiptapNode(p: ParagraphBlock): JSONContent {
     attrs: {
       originPath: p.origin_path ?? null,
       dir: dirAttr,
+      indentLeftPt: p.indent_left_pt ?? null,
+      lineSpacing: p.line_spacing?.line_multiple ?? null,
       ...(p.alignment ? { textAlign: p.alignment } : {}),
     },
     ...(inlineContent.length > 0 ? { content: inlineContent } : {}),
@@ -398,6 +469,9 @@ function tiptapInlineToRuns(nodes: JSONContent[] | undefined, isRtlParagraph: bo
             if (typeof mark.attrs?.color === "string") {
               style.color = mark.attrs.color;
             }
+            if (typeof mark.attrs?.fontSizePt === "number") {
+              style.font_size_pt = mark.attrs.fontSizePt;
+            }
             break;
           case "link":
             if (typeof mark.attrs?.href === "string") {
@@ -436,6 +510,7 @@ function paragraphSignature(p: ParagraphBlock): string {
     h: p.heading_level ?? null,
     a: p.alignment ?? null,
     d: p.direction === "auto" ? null : p.direction,
+    ind: p.indent_left_pt ?? null,
     l: p.list_info ? { k: p.list_info.kind, lv: p.list_info.level } : null,
     r: p.runs.map((run) => ({
       t: run.text,
@@ -447,6 +522,7 @@ function paragraphSignature(p: ParagraphBlock): string {
       sup: run.style.superscript,
       sub: run.style.subscript,
       ff: run.style.font_family ?? null,
+      fs: run.style.font_size_pt ?? null,
       c: run.style.color ?? null,
       hl: run.style.highlight ?? null,
       lnk: run.style.link_url ?? null,
@@ -529,6 +605,15 @@ function tiptapNodeToParagraphBlock(
   const alignment = normalizeAlignment(node.attrs?.textAlign);
   const runs = tiptapInlineToRuns(node.content, isRtl);
 
+  const indentLeft =
+    typeof node.attrs?.indentLeftPt === "number"
+      ? node.attrs.indentLeftPt
+      : (baseline?.original.indent_left_pt ?? null);
+  const lineMultiple =
+    typeof node.attrs?.lineSpacing === "number"
+      ? node.attrs.lineSpacing
+      : (baseline?.original.line_spacing?.line_multiple ?? 1.15);
+
   const candidate: ParagraphBlock = {
     origin_path: originPath,
     dirty: true,
@@ -536,10 +621,13 @@ function tiptapNodeToParagraphBlock(
     heading_level: headingLevel,
     alignment,
     direction: dir,
-    line_spacing: baseline?.original.line_spacing ?? { line_multiple: 1.15, exact_pt: null },
+    line_spacing: {
+      line_multiple: lineMultiple,
+      exact_pt: baseline?.original.line_spacing?.exact_pt ?? null,
+    },
     space_before_pt: baseline?.original.space_before_pt ?? null,
     space_after_pt: baseline?.original.space_after_pt ?? null,
-    indent_left_pt: baseline?.original.indent_left_pt ?? null,
+    indent_left_pt: indentLeft,
     indent_right_pt: baseline?.original.indent_right_pt ?? null,
     indent_first_line_pt: baseline?.original.indent_first_line_pt ?? null,
     list_info: listInfo
@@ -596,6 +684,34 @@ function tiptapDocToWordBlocks(docJson: JSONContent, baselines: BaselineState): 
     if (node.type === "paragraph" || node.type === "heading") {
       const p = tiptapNodeToParagraphBlock(node, null, seenOriginPaths, baselines);
       blocks.push({ kind: "paragraph", ...p });
+    } else if (node.type === "blockquote" || node.type === "codeBlock") {
+      if (node.type === "codeBlock") {
+        const codeTxt = (node.content ?? []).map((c) => c.text ?? "").join("");
+        blocks.push({
+          kind: "paragraph",
+          origin_path: null,
+          dirty: true,
+          style_id: "Code",
+          heading_level: null,
+          alignment: "left",
+          direction: "ltr",
+          line_spacing: { line_multiple: 1.2, exact_pt: null },
+          space_before_pt: 4,
+          space_after_pt: 4,
+          indent_left_pt: 12,
+          indent_right_pt: null,
+          indent_first_line_pt: null,
+          list_info: null,
+          runs: [{ text: codeTxt, style: { ...defaultRunStyle(), font_family: "Consolas" } }],
+        });
+      } else {
+        for (const inner of node.content ?? []) {
+          if (inner.type === "paragraph") {
+            const p = tiptapNodeToParagraphBlock(inner, null, seenOriginPaths, baselines);
+            blocks.push({ kind: "paragraph", ...p, indent_left_pt: p.indent_left_pt ?? 18 });
+          }
+        }
+      }
     } else if (node.type === "bulletList") {
       extractList(node, "bullet", 0);
     } else if (node.type === "orderedList") {
@@ -664,12 +780,22 @@ function tiptapDocToWordBlocks(docJson: JSONContent, baselines: BaselineState): 
   return blocks;
 }
 
-function countStats(blocks: WordBlock[]): { words: number; chars: number; dirtyCount: number; totalOriginCount: number } {
+function countStats(blocks: WordBlock[]): {
+  words: number;
+  chars: number;
+  charsNoSpace: number;
+  paragraphs: number;
+  readingMins: number;
+  dirtyCount: number;
+  totalOriginCount: number;
+} {
   let text = "";
   let dirtyCount = 0;
   let totalOriginCount = 0;
+  let paragraphs = 0;
 
   const inspectParagraph = (p: ParagraphBlock) => {
+    paragraphs += 1;
     if (p.origin_path) totalOriginCount += 1;
     if (p.dirty) dirtyCount += 1;
     for (const r of p.runs) {
@@ -696,7 +822,24 @@ function countStats(blocks: WordBlock[]): { words: number; chars: number; dirtyC
   const trimmed = text.trim();
   const words = trimmed ? trimmed.split(/\s+/).length : 0;
   const chars = trimmed.length;
-  return { words, chars, dirtyCount, totalOriginCount };
+  const charsNoSpace = trimmed.replace(/\s+/g, "").length;
+  const readingMins = Math.max(1, Math.ceil(words / 200));
+  return { words, chars, charsNoSpace, paragraphs, readingMins, dirtyCount, totalOriginCount };
+}
+
+function transformCaseText(str: string, mode: string): string {
+  switch (mode) {
+    case "upper":
+      return str.toUpperCase();
+    case "lower":
+      return str.toLowerCase();
+    case "title":
+      return str.replace(/\b\w/g, (ch) => ch.toUpperCase());
+    case "sentence":
+      return str.toLowerCase().replace(/(^\s*\w|[.!?]\s+\w)/g, (ch) => ch.toUpperCase());
+    default:
+      return str;
+  }
 }
 
 interface HorizontalRulerProps {
@@ -733,17 +876,14 @@ function HorizontalRuler({ widthMm, marginLeftMm, marginRightMm, scale }: Horizo
       style={{ width: `${rulerWidthPx}px` }}
       aria-label="Horizontal page ruler"
     >
-      {/* Left margin shaded zone */}
       <div
         className="absolute inset-y-0 left-0 bg-[var(--bg-muted)]/60 border-r border-[var(--border-strong)]"
         style={{ width: `${leftMarginPct}%` }}
       />
-      {/* Right margin shaded zone */}
       <div
         className="absolute inset-y-0 right-0 bg-[var(--bg-muted)]/60 border-l border-[var(--border-strong)]"
         style={{ width: `${rightMarginPct}%` }}
       />
-      {/* Tick marks */}
       {ticks.map((tick) => (
         <div
           key={tick.mm}
@@ -793,6 +933,8 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
   const unlockActive = useWorkspaceStore((s) => s.unlockActive);
   const updateActiveBody = useWorkspaceStore((s) => s.updateActiveBody);
   const setWordFormatActions = useWorkspaceStore((s) => s.setWordFormatActions);
+  const setEditorActions = useWorkspaceStore((s) => s.setEditorActions);
+  const setEditorState = useWorkspaceStore((s) => s.setEditorState);
   const addToast = useWorkspaceStore((s) => s.addToast);
 
   const pageWidthMm = wordBody.page_setup.width_mm > 0 ? wordBody.page_setup.width_mm : 210;
@@ -807,7 +949,25 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
   const lastDocIdRef = useRef<string>(doc.id);
   const lastEmittedBodyRef = useRef<WordBody | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [measuredPaperHeight, setMeasuredPaperHeight] = useState<number>(pageHeightPx);
+
+  const [showRuler, setShowRuler] = useState(true);
+  const [showMarks, setShowMarks] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [sourceMode, setSourceMode] = useState(false);
+  const [headerFooterOpen, setHeaderFooterOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
+  const [painterStyle, setPainterStyle] = useState<{
+    bold: boolean;
+    italic: boolean;
+    underline: boolean;
+    strike: boolean;
+    color?: string | null;
+    fontFamily?: string | null;
+    fontSizePt?: number | null;
+  } | null>(null);
+  const [footnoteCounter, setFootnoteCounter] = useState(1);
 
   const initialContent = useMemo(() => wordBodyToTiptapDoc(wordBody), [doc.id]);
 
@@ -821,6 +981,7 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
       OriginHeading,
       Underline,
       TextStyle,
+      FontSizeExtension,
       Color,
       Highlight.configure({ multicolor: true }),
       FontFamily,
@@ -831,10 +992,11 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
       TableRow,
       TableHeader,
       OriginTableCell,
-      Image.configure({ inline: true, allowBase64: true }),
+      ResizableImage.configure({ inline: true, allowBase64: true }),
       Link.configure({
         openOnClick: false,
         autolink: true,
+        validate: (href) => isSafeHyperlink(href),
         HTMLAttributes: {
           rel: "noopener noreferrer nofollow",
           class: "underline text-[#0071e3] cursor-pointer",
@@ -868,16 +1030,13 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
     [doc.id],
   );
 
-  // Sync editable state whenever read-only protection changes
   useEffect(() => {
     if (!editor) return;
     editor.setEditable(!doc.protection.is_read_only);
   }, [editor, doc.protection.is_read_only]);
 
-  // Sync external body updates (initial load, save resetting dirty, unlock, etc.)
   useEffect(() => {
     if (!editor) return;
-
     if (lastDocIdRef.current !== doc.id) {
       lastDocIdRef.current = doc.id;
       baselinesRef.current = buildBaselines(wordBody.blocks);
@@ -885,15 +1044,12 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
       editor.commands.setContent(wordBodyToTiptapDoc(wordBody), false);
       return;
     }
-
     if (lastEmittedBodyRef.current !== wordBody) {
-      // External replacement (e.g., saveActive returned clean document or unlockActive reloaded doc)
       baselinesRef.current = buildBaselines(wordBody.blocks, baselinesRef.current);
       editor.commands.setContent(wordBodyToTiptapDoc(wordBody), false);
     }
   }, [editor, doc.id, wordBody]);
 
-  // Observe paper height so zoomed scroll box fits cleanly
   useEffect(() => {
     const el = paperRef.current;
     if (!el || typeof ResizeObserver === "undefined") {
@@ -909,6 +1065,91 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [pageHeightPx]);
+
+  // Apply Format Painter once on next selection if active
+  useEffect(() => {
+    if (!editor || !painterStyle) return;
+    const applyOnce = () => {
+      const { from, to } = editor.state.selection;
+      if (from === to) return;
+      const chain = editor.chain().focus();
+      if (painterStyle.bold) chain.setBold();
+      else chain.unsetBold();
+      if (painterStyle.italic) chain.setItalic();
+      else chain.unsetItalic();
+      if (painterStyle.underline) chain.setUnderline();
+      else chain.unsetUnderline();
+      if (painterStyle.strike) chain.setStrike();
+      else chain.unsetStrike();
+      if (painterStyle.fontFamily) chain.setFontFamily(painterStyle.fontFamily);
+      if (painterStyle.color) chain.setColor(painterStyle.color);
+      if (painterStyle.fontSizePt) {
+        chain.setMark("textStyle", { fontSizePt: painterStyle.fontSizePt });
+      }
+      chain.run();
+      setPainterStyle(null);
+      addToast("info", "Applied copied formatting.");
+    };
+    editor.on("selectionUpdate", applyOnce);
+    return () => {
+      editor.off("selectionUpdate", applyOnce);
+    };
+  }, [editor, painterStyle, addToast]);
+
+  // Publish selection formatting state for WordRibbon
+  useEffect(() => {
+    if (!editor) return;
+    const syncRibbonState = () => {
+      const textAttrs = editor.getAttributes("textStyle") as Record<string, unknown>;
+      const paraAttrs = editor.getAttributes("paragraph") as Record<string, unknown>;
+      const headAttrs = editor.getAttributes("heading") as Record<string, unknown>;
+      const align =
+        (typeof paraAttrs.textAlign === "string" && paraAttrs.textAlign) ||
+        (typeof headAttrs.textAlign === "string" && headAttrs.textAlign) ||
+        "left";
+
+      setEditorState({
+        "word.bold": editor.isActive("bold"),
+        "word.italic": editor.isActive("italic"),
+        "word.underline": editor.isActive("underline"),
+        "word.strike": editor.isActive("strike"),
+        "word.subscript": editor.isActive("subscript"),
+        "word.superscript": editor.isActive("superscript"),
+        "word.bulletList": editor.isActive("bulletList"),
+        "word.orderedList": editor.isActive("orderedList"),
+        "word.h1": editor.isActive("heading", { level: 1 }),
+        "word.h2": editor.isActive("heading", { level: 2 }),
+        "word.h3": editor.isActive("heading", { level: 3 }),
+        "word.blockquote": editor.isActive("blockquote"),
+        "word.codeBlock": editor.isActive("codeBlock"),
+        "word.inTable": editor.isActive("table"),
+        "word.hasImage": editor.isActive("image"),
+        "word.fontFamily": typeof textAttrs.fontFamily === "string" ? textAttrs.fontFamily : "Calibri",
+        "word.fontSize":
+          typeof textAttrs.fontSizePt === "number" ? String(textAttrs.fontSizePt) : "11",
+        "word.color": typeof textAttrs.color === "string" ? textAttrs.color : "#1d1d1f",
+        "word.highlight":
+          typeof editor.getAttributes("highlight")?.color === "string"
+            ? String(editor.getAttributes("highlight").color)
+            : "#fde047",
+        "word.align": align,
+        "word.lineSpacing":
+          typeof paraAttrs.lineSpacing === "number" ? String(paraAttrs.lineSpacing) : "1.15",
+        "word.formatPainter": painterStyle !== null,
+        "word.showRuler": showRuler,
+        "word.showMarks": showMarks,
+        "word.outlineOpen": outlineOpen,
+        "word.sourceMode": sourceMode,
+      });
+    };
+    syncRibbonState();
+    editor.on("selectionUpdate", syncRibbonState);
+    editor.on("transaction", syncRibbonState);
+    return () => {
+      editor.off("selectionUpdate", syncRibbonState);
+      editor.off("transaction", syncRibbonState);
+    };
+  }, [editor, setEditorState, painterStyle, showRuler, showMarks, outlineOpen, sourceMode]);
 
   const setParagraphDirection = useCallback(
     (dir: "ltr" | "rtl") => {
@@ -997,24 +1238,46 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
     [editor, addToast],
   );
 
-  // Register formatting actions into workspace store
+  // Register formatting actions for WordRibbon + FindReplaceBar
   useEffect(() => {
     if (!editor) return;
+
+    const plainTextBlocks = () =>
+      wordBody.blocks.map((b) =>
+        b.kind === "paragraph" ? b.runs.map((r) => r.text).join("") : "",
+      );
+
+    const replaceAllPlainLines = (lines: string[]) => {
+      const nextBlocks: WordBlock[] = lines.map((line) => ({
+        kind: "paragraph",
+        origin_path: null,
+        dirty: true,
+        style_id: null,
+        heading_level: null,
+        alignment: null,
+        direction: "auto",
+        line_spacing: { line_multiple: 1.15, exact_pt: null },
+        space_before_pt: null,
+        space_after_pt: 6,
+        indent_left_pt: null,
+        indent_right_pt: null,
+        indent_first_line_pt: null,
+        list_info: null,
+        runs: [{ text: line, style: defaultRunStyle() }],
+      }));
+      updateActiveBody({ ...wordBody, blocks: nextBlocks }, true);
+    };
 
     setWordFormatActions({
       toggleBold: () => editor.chain().focus().toggleBold().run(),
       toggleItalic: () => editor.chain().focus().toggleItalic().run(),
       toggleUnderline: () => editor.chain().focus().toggleUnderline().run(),
       toggleStrike: () => editor.chain().focus().toggleStrike().run(),
-      setHeading: (lvl: 1 | 2 | 3 | 0) => {
-        if (lvl === 0) {
-          editor.chain().focus().setParagraph().run();
-        } else {
-          editor.chain().focus().toggleHeading({ level: lvl }).run();
-        }
-      },
-      setAlign: (align: "left" | "center" | "right" | "justify") =>
-        editor.chain().focus().setTextAlign(align).run(),
+      setHeading: (lvl: 1 | 2 | 3 | 0) =>
+        lvl === 0
+          ? editor.chain().focus().setParagraph().run()
+          : editor.chain().focus().toggleHeading({ level: lvl }).run(),
+      setAlign: (align) => editor.chain().focus().setTextAlign(align).run(),
       setDirection: setParagraphDirection,
       toggleBulletList: () => editor.chain().focus().toggleBulletList().run(),
       toggleOrderedList: () => editor.chain().focus().toggleOrderedList().run(),
@@ -1024,19 +1287,347 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
       findText: handleFindText,
     });
 
+    setEditorActions({
+      findReplace: (q: unknown, r?: unknown, all?: unknown) =>
+        handleFindText(
+          String(q ?? ""),
+          r !== undefined ? String(r) : undefined,
+          Boolean(all),
+        ),
+      "word.undo": () => editor.chain().focus().undo().run(),
+      "word.redo": () => editor.chain().focus().redo().run(),
+      "word.cut": () => {
+        const { from, to } = editor.state.selection;
+        const txt = editor.state.doc.textBetween(from, to, "\n");
+        if (txt && navigator.clipboard) void navigator.clipboard.writeText(txt);
+        editor.chain().focus().deleteSelection().run();
+      },
+      "word.copy": () => {
+        const { from, to } = editor.state.selection;
+        const txt = editor.state.doc.textBetween(from, to, "\n");
+        if (txt && navigator.clipboard) {
+          void navigator.clipboard.writeText(txt);
+          addToast("info", "Copied selection to clipboard.");
+        }
+      },
+      "word.pastePlain": async () => {
+        try {
+          const txt = await navigator.clipboard.readText();
+          if (txt) editor.chain().focus().insertContent(txt).run();
+        } catch {
+          addToast("warning", "Use Ctrl+V to paste text.");
+        }
+      },
+      "word.formatPainter": () => {
+        if (painterStyle) {
+          setPainterStyle(null);
+          return;
+        }
+        const attrs = editor.getAttributes("textStyle") as Record<string, unknown>;
+        setPainterStyle({
+          bold: editor.isActive("bold"),
+          italic: editor.isActive("italic"),
+          underline: editor.isActive("underline"),
+          strike: editor.isActive("strike"),
+          color: typeof attrs.color === "string" ? attrs.color : null,
+          fontFamily: typeof attrs.fontFamily === "string" ? attrs.fontFamily : null,
+          fontSizePt: typeof attrs.fontSizePt === "number" ? attrs.fontSizePt : null,
+        });
+        addToast("info", "Format Painter active: select target text.");
+      },
+      "word.fontFamily": (ff: unknown) => {
+        if (typeof ff === "string") editor.chain().focus().setFontFamily(ff).run();
+      },
+      "word.fontSize": (pt: unknown) => {
+        const num = Number(pt);
+        if (Number.isFinite(num) && num >= 6 && num <= 144) {
+          editor.chain().focus().setMark("textStyle", { fontSizePt: num }).run();
+        }
+      },
+      "word.growFont": () => {
+        const cur = Number((editor.getAttributes("textStyle") as Record<string, unknown>).fontSizePt) || 11;
+        editor.chain().focus().setMark("textStyle", { fontSizePt: Math.min(72, cur + 2) }).run();
+      },
+      "word.shrinkFont": () => {
+        const cur = Number((editor.getAttributes("textStyle") as Record<string, unknown>).fontSizePt) || 11;
+        editor.chain().focus().setMark("textStyle", { fontSizePt: Math.max(8, cur - 2) }).run();
+      },
+      "word.bold": () => editor.chain().focus().toggleBold().run(),
+      "word.italic": () => editor.chain().focus().toggleItalic().run(),
+      "word.underline": () => editor.chain().focus().toggleUnderline().run(),
+      "word.strike": () => editor.chain().focus().toggleStrike().run(),
+      "word.subscript": () => editor.chain().focus().toggleSubscript().run(),
+      "word.superscript": () => editor.chain().focus().toggleSuperscript().run(),
+      "word.color": (c: unknown) => {
+        if (typeof c === "string") editor.chain().focus().setColor(c).run();
+      },
+      "word.highlight": (c: unknown) => {
+        if (typeof c === "string") editor.chain().focus().toggleHighlight({ color: c }).run();
+      },
+      "word.changeCase": (mode: unknown) => {
+        const { from, to } = editor.state.selection;
+        if (from === to) return;
+        const txt = editor.state.doc.textBetween(from, to, "\n");
+        const next = transformCaseText(txt, String(mode ?? "upper"));
+        editor.chain().focus().insertContentAt({ from, to }, next).run();
+      },
+      "word.clearFormatting": () => editor.chain().focus().unsetAllMarks().clearNodes().run(),
+      "word.bulletList": () => editor.chain().focus().toggleBulletList().run(),
+      "word.orderedList": () => editor.chain().focus().toggleOrderedList().run(),
+      "word.indent": () => {
+        editor.chain().focus().command(({ state, tr }) => {
+          const { from, to } = state.selection;
+          let changed = false;
+          state.doc.nodesBetween(from, to, (node, pos) => {
+            if (node.type.name === "paragraph") {
+              const cur = Number(node.attrs.indentLeftPt) || 0;
+              tr.setNodeMarkup(pos, undefined, { ...node.attrs, indentLeftPt: Math.min(180, cur + 18) });
+              changed = true;
+            }
+          });
+          return changed;
+        }).run();
+      },
+      "word.outdent": () => {
+        editor.chain().focus().command(({ state, tr }) => {
+          const { from, to } = state.selection;
+          let changed = false;
+          state.doc.nodesBetween(from, to, (node, pos) => {
+            if (node.type.name === "paragraph") {
+              const cur = Number(node.attrs.indentLeftPt) || 0;
+              tr.setNodeMarkup(pos, undefined, { ...node.attrs, indentLeftPt: cur > 18 ? cur - 18 : null });
+              changed = true;
+            }
+          });
+          return changed;
+        }).run();
+      },
+      "word.align": (a: unknown) => {
+        if (a === "left" || a === "center" || a === "right" || a === "justify") {
+          editor.chain().focus().setTextAlign(a).run();
+        }
+      },
+      "word.lineSpacing": (ls: unknown) => {
+        const mult = Number(ls) || 1.15;
+        editor.chain().focus().command(({ state, tr }) => {
+          const { from, to } = state.selection;
+          let changed = false;
+          state.doc.nodesBetween(from, to, (node, pos) => {
+            if (node.type.name === "paragraph") {
+              tr.setNodeMarkup(pos, undefined, { ...node.attrs, lineSpacing: mult });
+              changed = true;
+            }
+          });
+          return changed;
+        }).run();
+      },
+      "word.dir": (d: unknown) => {
+        if (d === "ltr" || d === "rtl") setParagraphDirection(d);
+      },
+      "word.sortParas": (order: unknown) => {
+        const lines = plainTextBlocks().filter((l) => l.trim().length > 0);
+        lines.sort((a, b) => (order === "desc" ? b.localeCompare(a) : a.localeCompare(b)));
+        replaceAllPlainLines(lines);
+      },
+      "word.toggleMarks": () => setShowMarks((v) => !v),
+      "word.heading": (lvl: unknown) => {
+        const n = Number(lvl);
+        if (n === 0) editor.chain().focus().setParagraph().run();
+        else if (n >= 1 && n <= 3) editor.chain().focus().toggleHeading({ level: n as 1 | 2 | 3 }).run();
+      },
+      "word.blockquote": () => editor.chain().focus().toggleBlockquote().run(),
+      "word.codeBlock": () => editor.chain().focus().toggleCodeBlock().run(),
+      "word.toggleSourceMode": () => setSourceMode((v) => !v),
+      "word.textTransform": (kind: unknown) => {
+        const lines = plainTextBlocks();
+        if (kind === "trim") {
+          replaceAllPlainLines(lines.map((l) => l.trim()));
+        } else if (kind === "remove_empty") {
+          replaceAllPlainLines(lines.filter((l) => l.trim().length > 0));
+        } else if (kind === "dedupe") {
+          replaceAllPlainLines(Array.from(new Set(lines)));
+        } else if (kind === "pretty_json" || kind === "minify_json") {
+          try {
+            const parsed = JSON.parse(lines.join("\n"));
+            const formatted = kind === "pretty_json" ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed);
+            replaceAllPlainLines(formatted.split("\n"));
+          } catch {
+            addToast("error", "Document text is not valid JSON.");
+          }
+        }
+      },
+      "word.insertTable": (dims: unknown) => {
+        const d = (dims as { rows?: number; cols?: number }) ?? {};
+        editor
+          .chain()
+          .focus()
+          .insertTable({ rows: d.rows ?? 3, cols: d.cols ?? 3, withHeaderRow: true })
+          .run();
+      },
+      "word.tableOp": (op: unknown) => {
+        const c = editor.chain().focus();
+        if (op === "addRowAfter") c.addRowAfter().run();
+        else if (op === "deleteRow") c.deleteRow().run();
+        else if (op === "addColAfter") c.addColumnAfter().run();
+        else if (op === "deleteCol") c.deleteColumn().run();
+        else if (op === "mergeCells") c.mergeCells().run();
+        else if (op === "splitCell") c.splitCell().run();
+        else if (op === "deleteTable") c.deleteTable().run();
+      },
+      "word.tableCellBg": (col: unknown) => {
+        if (typeof col === "string") {
+          editor.chain().focus().setCellAttribute("background", col).run();
+        }
+      },
+      "word.pickImage": () => imageInputRef.current?.click(),
+      "word.resizeImage": (pct: unknown) => {
+        editor.chain().focus().updateAttributes("image", { widthPct: String(pct) }).run();
+      },
+      "word.setLink": (payload: unknown) => {
+        const { url, text } = (payload as { url?: string; text?: string }) ?? {};
+        const cleanUrl = (url ?? "").trim();
+        if (!isSafeHyperlink(cleanUrl)) {
+          addToast("error", "Blocked unsafe link scheme. Use https://, http://, mailto:, or #.");
+          return;
+        }
+        const { from, to } = editor.state.selection;
+        if (from === to) {
+          const label = (text ?? "").trim() || cleanUrl;
+          editor
+            .chain()
+            .focus()
+            .insertContent(`<a href="${cleanUrl}">${label}</a>`)
+            .run();
+        } else {
+          editor.chain().focus().extendMarkRange("link").setLink({ href: cleanUrl }).run();
+        }
+      },
+      "word.unsetLink": () => editor.chain().focus().unsetLink().run(),
+      "word.toggleHeaderFooter": () => setHeaderFooterOpen((v) => !v),
+      "word.pageBreak": () => {
+        editor.chain().focus().insertContent({ type: "pageBreak" }).run();
+      },
+      "word.hr": () => editor.chain().focus().setHorizontalRule().run(),
+      "word.insertDateTime": () => {
+        editor.chain().focus().insertContent(new Date().toLocaleString()).run();
+      },
+      "word.insertText": (txt: unknown) => {
+        if (typeof txt === "string") editor.chain().focus().insertContent(txt).run();
+      },
+      "word.insertToc": () => {
+        const headings: { level: number; text: string }[] = [];
+        editor.state.doc.descendants((node) => {
+          if (node.type.name === "heading" && node.textContent.trim()) {
+            headings.push({ level: Number(node.attrs.level) || 1, text: node.textContent.trim() });
+          }
+        });
+        const lines =
+          headings.length > 0
+            ? headings.map((h, i) => `${"  ".repeat(Math.max(0, h.level - 1))}${i + 1}. ${h.text}`)
+            : ["(No headings found in document)"];
+        const tocNodes: JSONContent[] = [
+          { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Table of Contents" }] },
+          ...lines.map((line) => ({
+            type: "paragraph",
+            content: [{ type: "text", text: line }],
+          })),
+        ];
+        editor.chain().focus().insertContentAt(0, tocNodes).run();
+        addToast("success", "Inserted Table of Contents at document start.");
+      },
+      "word.insertFootnote": () => {
+        const num = footnoteCounter;
+        setFootnoteCounter((n) => n + 1);
+        editor
+          .chain()
+          .focus()
+          .insertContent(`<sup>[${num}]</sup>`)
+          .insertContentAt(editor.state.doc.content.size, {
+            type: "paragraph",
+            content: [{ type: "text", text: `[${num}] Footnote text...` }],
+          })
+          .run();
+      },
+      "word.insertCitation": (c: unknown) => {
+        const { author, title } = (c as { author?: string; title?: string }) ?? {};
+        const refText = ` (${author || "Author"} — ${title || "Source"})`;
+        editor.chain().focus().insertContent(refText).run();
+      },
+      "word.toggleOutline": () => setOutlineOpen((v) => !v),
+      "word.toggleRuler": () => setShowRuler((v) => !v),
+      "word.showStats": () => setStatsModalOpen(true),
+    });
+
     return () => {
       setWordFormatActions({});
+      setEditorActions({});
+      setEditorState({});
     };
-  }, [editor, setWordFormatActions, setParagraphDirection, handleFindText]);
+  }, [
+    editor,
+    wordBody,
+    painterStyle,
+    footnoteCounter,
+    setWordFormatActions,
+    setEditorActions,
+    setEditorState,
+    setParagraphDirection,
+    handleFindText,
+    updateActiveBody,
+    addToast,
+  ]);
+
+  const handleImageFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !editor) return;
+    if (file.size > 5 * 1024 * 1024) {
+      addToast("error", "Image size must be 5 MB or less.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : null;
+      if (dataUrl && dataUrl.startsWith("data:image/")) {
+        editor.chain().focus().setImage({ src: dataUrl, alt: file.name }).run();
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const headingsOutline = useMemo(() => {
+    const items: { idx: number; level: number; text: string }[] = [];
+    wordBody.blocks.forEach((b, idx) => {
+      if (b.kind === "paragraph" && b.heading_level && b.heading_level >= 1) {
+        const txt = b.runs.map((r) => r.text).join("").trim();
+        if (txt) items.push({ idx, level: b.heading_level, text: txt });
+      }
+    });
+    return items;
+  }, [wordBody.blocks]);
+
+  const rawSourceText = useMemo(
+    () =>
+      wordBody.blocks
+        .map((b) => (b.kind === "paragraph" ? b.runs.map((r) => r.text).join("") : "---"))
+        .join("\n"),
+    [wordBody.blocks],
+  );
 
   const stats = useMemo(() => countStats(wordBody.blocks), [wordBody.blocks]);
-
   const scaledWidthPx = Math.round(pageWidthPx * scale);
   const scaledHeightPx = Math.round(Math.max(pageHeightPx, measuredPaperHeight) * scale);
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)]">
-      {/* Read-only lock banner */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        onChange={handleImageFileSelected}
+        className="hidden"
+      />
+
       {doc.protection.is_read_only && (
         <div
           className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-2.5"
@@ -1066,7 +1657,6 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
         </div>
       )}
 
-      {/* Subtle Word document telemetry & quick direction strip */}
       <div className="no-print flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
@@ -1112,76 +1702,232 @@ function WordEditorCanvas({ doc, wordBody }: WordEditorCanvasProps) {
         </div>
       </div>
 
-      {/* Paginated Print Layout Canvas */}
-      <div className="print-canvas flex-1 overflow-auto px-8 py-6">
-        <HorizontalRuler
-          widthMm={pageWidthMm}
-          marginLeftMm={margins.left}
-          marginRightMm={margins.right}
-          scale={scale}
-        />
-
-        <div
-          className="mx-auto"
-          style={{
-            width: `${scaledWidthPx}px`,
-            minHeight: `${scaledHeightPx}px`,
-          }}
-        >
-          <div
-            ref={paperRef}
-            className="print-paper relative flex flex-col bg-[var(--bg-paper)] text-[#1d1d1f]"
-            style={{
-              width: `${pageWidthPx}px`,
-              minHeight: `${pageHeightPx}px`,
-              transform: `scale(${scale})`,
-              transformOrigin: "top left",
-              boxShadow: "var(--shadow-paper)",
-              paddingTop: `${margins.top * MM_TO_PX}px`,
-              paddingBottom: `${margins.bottom * MM_TO_PX}px`,
-              paddingLeft: `${margins.left * MM_TO_PX}px`,
-              paddingRight: `${margins.right * MM_TO_PX}px`,
-            }}
+      {headerFooterOpen && (
+        <div className="no-print flex flex-wrap items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs">
+          <label className="flex flex-1 items-center gap-2">
+            <span className="font-medium text-[var(--text-secondary)]">Header:</span>
+            <input
+              type="text"
+              value={wordBody.headers[0] ?? ""}
+              onChange={(e) =>
+                updateActiveBody({ ...wordBody, headers: [e.target.value] }, true)
+              }
+              placeholder="Document header text..."
+              className="flex-1 rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-xs"
+            />
+          </label>
+          <label className="flex flex-1 items-center gap-2">
+            <span className="font-medium text-[var(--text-secondary)]">Footer:</span>
+            <input
+              type="text"
+              value={wordBody.footers[0] ?? ""}
+              onChange={(e) =>
+                updateActiveBody({ ...wordBody, footers: [e.target.value] }, true)
+              }
+              placeholder="Document footer text..."
+              className="flex-1 rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-xs"
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setHeaderFooterOpen(false)}
+            className="rounded border border-[var(--border-subtle)] px-2.5 py-1 text-xs hover:bg-[var(--bg-hover)]"
           >
-            {/* Optional Document Header */}
-            {wordBody.headers.length > 0 && (
-              <header
-                className="mb-4 border-b border-slate-200/70 pb-2 text-[10pt] text-slate-500 select-none"
-                style={{
-                  marginTop: `-${Math.max(0, (margins.top - 8) * MM_TO_PX * 0.45)}px`,
-                }}
-              >
-                {wordBody.headers.map((line, idx) => (
-                  <div key={`hdr-${idx}`} className="truncate">
-                    {line}
-                  </div>
-                ))}
-              </header>
-            )}
+            Done
+          </button>
+        </div>
+      )}
 
-            {/* Main TipTap Document Surface */}
-            <div className="flex-1">
-              <EditorContent editor={editor} />
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {outlineOpen && (
+          <aside className="no-print flex w-56 shrink-0 flex-col border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 overflow-y-auto">
+            <div className="mb-2 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1.5">
+                <ListTree className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                Document Outline
+              </span>
+              <button type="button" onClick={() => setOutlineOpen(false)}>
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
+            {headingsOutline.length === 0 ? (
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Add H1, H2, or H3 headings to populate navigation outline.
+              </div>
+            ) : (
+              <ul className="space-y-1">
+                {headingsOutline.map((h) => (
+                  <li
+                    key={h.idx}
+                    style={{ paddingLeft: `${(h.level - 1) * 10}px` }}
+                    className="truncate rounded px-1.5 py-1 text-[11px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    {h.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        )}
 
-            {/* Optional Document Footer */}
-            {wordBody.footers.length > 0 && (
-              <footer
-                className="mt-6 border-t border-slate-200/70 pt-2 text-[10pt] text-slate-500 select-none"
+        {sourceMode ? (
+          <div className="flex flex-1 flex-col p-4 overflow-hidden">
+            <div className="mb-2 text-xs font-medium text-[var(--text-secondary)]">
+              Raw Plain-Text / Markup Source Editor ({doc.format.toUpperCase()})
+            </div>
+            <textarea
+              readOnly={doc.protection.is_read_only}
+              value={rawSourceText}
+              onChange={(e) => {
+                const lines = e.target.value.split("\n");
+                const nextBlocks: WordBlock[] = lines.map((line) => ({
+                  kind: "paragraph",
+                  origin_path: null,
+                  dirty: true,
+                  style_id: null,
+                  heading_level: null,
+                  alignment: null,
+                  direction: "auto",
+                  line_spacing: { line_multiple: 1.15, exact_pt: null },
+                  space_before_pt: null,
+                  space_after_pt: 4,
+                  indent_left_pt: null,
+                  indent_right_pt: null,
+                  indent_first_line_pt: null,
+                  list_info: null,
+                  runs: [{ text: line, style: defaultRunStyle() }],
+                }));
+                updateActiveBody({ ...wordBody, blocks: nextBlocks }, true);
+              }}
+              className="flex-1 resize-none rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 font-mono text-xs leading-relaxed text-[var(--text-primary)] outline-none"
+            />
+          </div>
+        ) : (
+          <div className="print-canvas flex-1 overflow-auto px-8 py-6">
+            {showRuler && (
+              <HorizontalRuler
+                widthMm={pageWidthMm}
+                marginLeftMm={margins.left}
+                marginRightMm={margins.right}
+                scale={scale}
+              />
+            )}
+
+            <div
+              className="mx-auto"
+              style={{
+                width: `${scaledWidthPx}px`,
+                minHeight: `${scaledHeightPx}px`,
+              }}
+            >
+              <div
+                ref={paperRef}
+                className={`print-paper relative flex flex-col text-[#1d1d1f] ${
+                  showMarks ? "word-show-marks" : ""
+                }`}
                 style={{
-                  marginBottom: `-${Math.max(0, (margins.bottom - 8) * MM_TO_PX * 0.45)}px`,
+                  width: `${pageWidthPx}px`,
+                  minHeight: `${pageHeightPx}px`,
+                  transform: `scale(${scale})`,
+                  transformOrigin: "top left",
+                  boxShadow: "var(--shadow-paper)",
+                  backgroundColor: wordBody.page_setup.page_color || "var(--bg-paper)",
+                  paddingTop: `${margins.top * MM_TO_PX}px`,
+                  paddingBottom: `${margins.bottom * MM_TO_PX}px`,
+                  paddingLeft: `${margins.left * MM_TO_PX}px`,
+                  paddingRight: `${margins.right * MM_TO_PX}px`,
                 }}
               >
-                {wordBody.footers.map((line, idx) => (
-                  <div key={`ftr-${idx}`} className="truncate">
-                    {line}
+                {showMarks && (
+                  <style>{`.word-show-marks .ProseMirror p::after { content: " \\00B6"; color: #94a3b8; font-size: 0.85em; }`}</style>
+                )}
+
+                {wordBody.page_setup.watermark_text && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden select-none">
+                    <span className="-rotate-35 text-5xl font-bold tracking-widest text-slate-400/20 uppercase">
+                      {wordBody.page_setup.watermark_text}
+                    </span>
                   </div>
-                ))}
-              </footer>
-            )}
+                )}
+
+                {wordBody.headers.length > 0 && wordBody.headers.some((h) => h.trim()) && (
+                  <header
+                    className="mb-4 border-b border-slate-200/70 pb-2 text-[10pt] text-slate-500 select-none"
+                    style={{
+                      marginTop: `-${Math.max(0, (margins.top - 8) * MM_TO_PX * 0.45)}px`,
+                    }}
+                  >
+                    {wordBody.headers.map((line, idx) => (
+                      <div key={`hdr-${idx}`} className="truncate">
+                        {line}
+                      </div>
+                    ))}
+                  </header>
+                )}
+
+                <div
+                  className="relative z-10 flex-1"
+                  style={
+                    wordBody.page_setup.columns > 1
+                      ? {
+                          columnCount: wordBody.page_setup.columns,
+                          columnGap: "24pt",
+                        }
+                      : undefined
+                  }
+                >
+                  <EditorContent editor={editor} />
+                </div>
+
+                {wordBody.footers.length > 0 && wordBody.footers.some((f) => f.trim()) && (
+                  <footer
+                    className="mt-6 border-t border-slate-200/70 pt-2 text-[10pt] text-slate-500 select-none"
+                    style={{
+                      marginBottom: `-${Math.max(0, (margins.bottom - 8) * MM_TO_PX * 0.45)}px`,
+                    }}
+                  >
+                    {wordBody.footers.map((line, idx) => (
+                      <div key={`ftr-${idx}`} className="truncate">
+                        {line}
+                      </div>
+                    ))}
+                  </footer>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {statsModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Document Statistics"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="w-80 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-popover)]">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[var(--text-primary)]">Word Count & Statistics</h3>
+              <button type="button" onClick={() => setStatsModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <dl className="grid grid-cols-2 gap-y-2 text-xs">
+              <dt className="text-[var(--text-muted)]">Words</dt>
+              <dd className="tabular-nums text-right font-semibold">{stats.words}</dd>
+              <dt className="text-[var(--text-muted)]">Characters (with spaces)</dt>
+              <dd className="tabular-nums text-right font-semibold">{stats.chars}</dd>
+              <dt className="text-[var(--text-muted)]">Characters (no spaces)</dt>
+              <dd className="tabular-nums text-right font-semibold">{stats.charsNoSpace}</dd>
+              <dt className="text-[var(--text-muted)]">Paragraphs</dt>
+              <dd className="tabular-nums text-right font-semibold">{stats.paragraphs}</dd>
+              <dt className="text-[var(--text-muted)]">Estimated Reading Time</dt>
+              <dd className="tabular-nums text-right font-semibold">{stats.readingMins} min</dd>
+            </dl>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

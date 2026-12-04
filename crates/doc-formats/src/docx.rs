@@ -347,6 +347,15 @@ fn parse_run(
                     }
                 }
                 "highlight" => style.highlight = attr_any(&prop, "val"),
+                "shd" => {
+                    if style.highlight.is_none() {
+                        if let Some(fill) = attr_any(&prop, "fill") {
+                            if fill != "auto" && !fill.is_empty() {
+                                style.highlight = Some(format!("#{fill}"));
+                            }
+                        }
+                    }
+                }
                 "vertAlign" => match attr_any(&prop, "val").as_deref() {
                     Some("superscript") => style.superscript = true,
                     Some("subscript") => style.subscript = true,
@@ -708,6 +717,9 @@ pub fn create_docx(title: &str, word: &WordBody, version: VersionProfile, langua
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="jpeg" ContentType="image/jpeg"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
   <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
@@ -722,11 +734,94 @@ pub fn create_docx(title: &str, word: &WordBody, version: VersionProfile, langua
 </Relationships>"#
     );
 
+    let mut next_rid = 3usize;
+    let mut extra_rels = String::new();
+    let mut media_files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut img_counter = 1usize;
+
+    let mut serialize_run_with_assets = |run: &TextRun| -> String {
+        if let Some(uri) = &run.image_data_uri {
+            if let Some((mime_part, b64_data)) = uri.split_once(";base64,") {
+                if let Ok(raw_img) = B64.decode(b64_data.trim()) {
+                    let ext = if mime_part.contains("jpeg") || mime_part.contains("jpg") { "jpg" } else { "png" };
+                    let rid = format!("rId{next_rid}");
+                    next_rid += 1;
+                    let target = format!("media/image{img_counter}.{ext}");
+                    let zip_path = format!("word/{target}");
+                    let docpr_id = img_counter;
+                    img_counter += 1;
+                    extra_rels.push_str(&format!(
+                        "<Relationship Id=\"{rid}\" Type=\"{rel_ns}/image\" Target=\"{target}\"/>"
+                    ));
+                    media_files.push((zip_path, raw_img));
+                    let cx = (run.image_width_pt.unwrap_or(240.0) * 12_700.0).round() as i64;
+                    let cy = (run.image_height_pt.unwrap_or(160.0) * 12_700.0).round() as i64;
+                    return format!(
+                        "<w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{docpr_id}\" name=\"Image{docpr_id}\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"{docpr_id}\" name=\"Image{docpr_id}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+                    );
+                }
+            }
+        }
+        if let Some(url) = &run.style.link_url {
+            let trimmed = url.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:") || lower.starts_with('#') {
+                let rid = format!("rId{next_rid}");
+                next_rid += 1;
+                extra_rels.push_str(&format!(
+                    "<Relationship Id=\"{rid}\" Type=\"{rel_ns}/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
+                    html_escape(trimmed)
+                ));
+                return format!("<w:hyperlink r:id=\"{rid}\">{}</w:hyperlink>", serialize_run_xml(run));
+            }
+        }
+        serialize_run_xml(run)
+    };
+
+    let mut body_xml = String::new();
+    for block in &word.blocks {
+        match block {
+            WordBlock::Paragraph(p) => {
+                body_xml.push_str("<w:p>");
+                body_xml.push_str(&serialize_ppr(p));
+                for run in &p.runs {
+                    body_xml.push_str(&serialize_run_with_assets(run));
+                }
+                body_xml.push_str("</w:p>");
+            }
+            WordBlock::Table(t) => {
+                body_xml.push_str("<w:tbl><w:tblPr><w:tblBorders><w:top w:val=\"single\" w:sz=\"4\"/><w:left w:val=\"single\" w:sz=\"4\"/><w:bottom w:val=\"single\" w:sz=\"4\"/><w:right w:val=\"single\" w:sz=\"4\"/><w:insideH w:val=\"single\" w:sz=\"4\"/><w:insideV w:val=\"single\" w:sz=\"4\"/></w:tblBorders></w:tblPr>");
+                for row in &t.rows {
+                    body_xml.push_str("<w:tr>");
+                    for cell in &row.cells {
+                        body_xml.push_str("<w:tc>");
+                        for p in &cell.paragraphs {
+                            body_xml.push_str("<w:p>");
+                            body_xml.push_str(&serialize_ppr(p));
+                            for r in &p.runs {
+                                body_xml.push_str(&serialize_run_with_assets(r));
+                            }
+                            body_xml.push_str("</w:p>");
+                        }
+                        if cell.paragraphs.is_empty() {
+                            body_xml.push_str("<w:p/>");
+                        }
+                        body_xml.push_str("</w:tc>");
+                    }
+                    body_xml.push_str("</w:tr>");
+                }
+                body_xml.push_str("</w:tbl>");
+            }
+            other => body_xml.push_str(&serialize_word_block_xml(other)),
+        }
+    }
+
     let doc_rels = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="{rel_ns}/styles" Target="styles.xml"/>
   <Relationship Id="rId2" Type="{rel_ns}/settings" Target="settings.xml"/>
+  {extra_rels}
 </Relationships>"#
     );
 
@@ -764,10 +859,6 @@ pub fn create_docx(title: &str, word: &WordBody, version: VersionProfile, langua
         html_escape(title)
     );
 
-    let mut body_xml = String::new();
-    for block in &word.blocks {
-        body_xml.push_str(&serialize_word_block_xml(block));
-    }
     let w_twips = (word.page_setup.width_mm * 56.6929).round() as i64;
     let h_twips = (word.page_setup.height_mm * 56.6929).round() as i64;
     let m_top = (word.page_setup.margins_mm.top * 56.6929).round() as i64;
@@ -779,8 +870,13 @@ pub fn create_docx(title: &str, word: &WordBody, version: VersionProfile, langua
     } else {
         ""
     };
+    let cols_xml = if word.page_setup.columns > 1 {
+        format!("<w:cols w:num=\"{}\"/>", word.page_setup.columns.min(4))
+    } else {
+        String::new()
+    };
     body_xml.push_str(&format!(
-        "<w:sectPr><w:pgSz w:w=\"{w_twips}\" w:h=\"{h_twips}\"{orient_attr}/><w:pgMar w:top=\"{m_top}\" w:right=\"{m_right}\" w:bottom=\"{m_bot}\" w:left=\"{m_left}\"/></w:sectPr>"
+        "<w:sectPr><w:pgSz w:w=\"{w_twips}\" w:h=\"{h_twips}\"{orient_attr}/><w:pgMar w:top=\"{m_top}\" w:right=\"{m_right}\" w:bottom=\"{m_bot}\" w:left=\"{m_left}\"/>{cols_xml}</w:sectPr>"
     ));
 
     let extra_ns = if version == VersionProfile::Word2021_365 {
@@ -809,6 +905,10 @@ pub fn create_docx(title: &str, word: &WordBody, version: VersionProfile, langua
     ] {
         writer.start_file(path, opts).map_err(|e| e.to_string())?;
         writer.write_all(content).map_err(|e| e.to_string())?;
+    }
+    for (path, bytes) in media_files {
+        writer.start_file(path, opts).map_err(|e| e.to_string())?;
+        writer.write_all(&bytes).map_err(|e| e.to_string())?;
     }
 
     writer.finish().map_err(|e| e.to_string())?;
@@ -887,6 +987,19 @@ fn serialize_ppr(p: &ParagraphBlock) -> String {
         }
         s.push_str(&format!("<w:spacing{attrs}/>"));
     }
+    if p.indent_left_pt.is_some() || p.indent_right_pt.is_some() || p.indent_first_line_pt.is_some() {
+        let mut attrs = String::new();
+        if let Some(l) = p.indent_left_pt {
+            attrs.push_str(&format!(" w:left=\"{}\"", (l * 20.0).round() as i64));
+        }
+        if let Some(r) = p.indent_right_pt {
+            attrs.push_str(&format!(" w:right=\"{}\"", (r * 20.0).round() as i64));
+        }
+        if let Some(fl) = p.indent_first_line_pt {
+            attrs.push_str(&format!(" w:firstLine=\"{}\"", (fl * 20.0).round() as i64));
+        }
+        s.push_str(&format!("<w:ind{attrs}/>"));
+    }
     s.push_str("</w:pPr>");
     s
 }
@@ -894,7 +1007,19 @@ fn serialize_ppr(p: &ParagraphBlock) -> String {
 fn serialize_run_xml(run: &TextRun) -> String {
     let mut s = String::from("<w:r>");
     let st = &run.style;
-    if st.bold || st.italic || st.underline || st.strike || st.font_size_pt.is_some() || st.font_family.is_some() || st.color.is_some() || st.rtl {
+    if st.bold
+        || st.italic
+        || st.underline
+        || st.strike
+        || st.superscript
+        || st.subscript
+        || st.font_size_pt.is_some()
+        || st.font_family.is_some()
+        || st.color.is_some()
+        || st.highlight.is_some()
+        || st.rtl
+        || st.link_url.is_some()
+    {
         s.push_str("<w:rPr>");
         if let Some(f) = &st.font_family {
             let ef = html_escape(f);
@@ -902,8 +1027,13 @@ fn serialize_run_xml(run: &TextRun) -> String {
         }
         if st.bold { s.push_str("<w:b/>"); }
         if st.italic { s.push_str("<w:i/>"); }
-        if st.underline { s.push_str("<w:u w:val=\"single\"/>"); }
+        if st.underline || st.link_url.is_some() { s.push_str("<w:u w:val=\"single\"/>"); }
         if st.strike { s.push_str("<w:strike/>"); }
+        if st.superscript {
+            s.push_str("<w:vertAlign w:val=\"superscript\"/>");
+        } else if st.subscript {
+            s.push_str("<w:vertAlign w:val=\"subscript\"/>");
+        }
         if st.rtl { s.push_str("<w:rtl/>"); }
         if let Some(sz) = st.font_size_pt {
             s.push_str(&format!("<w:sz w:val=\"{}\"/>", (sz * 2.0).round() as i64));
@@ -911,6 +1041,14 @@ fn serialize_run_xml(run: &TextRun) -> String {
         if let Some(col) = &st.color {
             let c = col.trim_start_matches('#');
             s.push_str(&format!("<w:color w:val=\"{}\"/>", html_escape(c)));
+        } else if st.link_url.is_some() {
+            s.push_str("<w:color w:val=\"0071E3\"/>");
+        }
+        if let Some(hl) = &st.highlight {
+            let h = hl.trim_start_matches('#');
+            if h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                s.push_str(&format!("<w:shd w:val=\"clear\" w:fill=\"{}\"/>", html_escape(h)));
+            }
         }
         s.push_str("</w:rPr>");
     }

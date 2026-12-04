@@ -31,6 +31,8 @@ pub const SUPPORTED_EXTENSIONS: &[(&str, &str)] = &[
     (".pptm", "Microsoft PowerPoint Macro-Enabled Presentation"),
     (".ppt", "Microsoft PowerPoint 97-2003 Presentation"),
     (".odp", "OpenDocument Presentation"),
+    (".odg", "OpenDocument Drawing"),
+    (".svg", "Scalable Vector Graphics"),
     (".pdf", "PDF Document"),
 ];
 

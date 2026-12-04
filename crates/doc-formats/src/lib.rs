@@ -58,7 +58,7 @@ pub fn parse_bytes_to_document(
             docx::read_docx(bytes, format, title, source_path, security, protection)
         }
         FormatId::Doc => legacy_ole2::read_legacy_doc(bytes, title, source_path, security, protection),
-        FormatId::Odt | FormatId::Odp => {
+        FormatId::Odt | FormatId::Odp | FormatId::Odg => {
             odf::read_odf_word_or_pres(bytes, format, title, source_path, security, protection)
         }
         FormatId::Rtf => Ok(rtf::read_rtf(bytes, title, source_path, security, protection)),
@@ -77,6 +77,7 @@ pub fn parse_bytes_to_document(
             presentation::read_pptx(bytes, format, title, source_path, security, protection)
         }
         FormatId::Ppt => legacy_ole2::read_legacy_ppt(bytes, title, source_path, security, protection),
+        FormatId::Svg => presentation::read_svg(bytes, title, source_path, security, protection),
         FormatId::Pdf => pdf::read_pdf(bytes, title, source_path, security, protection),
     }
 }
@@ -136,13 +137,20 @@ pub fn create_new_document(
                     display: String::new(),
                     style: CellStyle::default(),
                     dirty: false,
+                    comment: None,
+                    link_url: None,
                 }],
+                conditional_rules: Vec::new(),
+                charts: Vec::new(),
+                validations: Vec::new(),
+                auto_filter_range: None,
             }],
             active_sheet_index: 0,
+            named_ranges: std::collections::BTreeMap::new(),
         }),
         DocumentKind::Presentation => DocumentBody::Presentation(PresentationBody {
-            width_pt: 960.0,
-            height_pt: 540.0,
+            width_pt: if format == FormatId::Odg || format == FormatId::Svg { 842.0 } else { 960.0 },
+            height_pt: if format == FormatId::Odg || format == FormatId::Svg { 595.0 } else { 540.0 },
             slides: vec![Slide {
                 index: 0,
                 origin_path: None,
@@ -150,6 +158,8 @@ pub fn create_new_document(
                 title: title.clone(),
                 background_color: Some("#FFFFFF".to_string()),
                 notes: String::new(),
+                transition: None,
+                layout_name: None,
                 elements: vec![SlideElement {
                     id: Uuid::new_v4().to_string(),
                     origin_path: None,
@@ -158,6 +168,11 @@ pub fn create_new_document(
                     y_pt: 160.0,
                     w_pt: 800.0,
                     h_pt: 110.0,
+                    rotation_deg: 0.0,
+                    opacity: None,
+                    z_index: 0,
+                    link_url: None,
+                    animation: None,
                     element: SlideElementKind::TextBox {
                         paragraphs: vec![ParagraphBlock {
                             origin_path: None,
@@ -188,6 +203,7 @@ pub fn create_new_document(
             sanitized_pdf_base64: None,
             can_extract_text: true,
             encrypted_restrictions: vec![],
+            deleted_pages: vec![],
         }),
     };
 
@@ -257,6 +273,8 @@ pub fn serialize_document(
         (DocumentBody::Spreadsheet(s), FormatId::Tsv) => spreadsheet::write_delimited(s, b'\t'),
         (DocumentBody::Presentation(p), FormatId::Pptx | FormatId::Pptm) => presentation::create_pptx(p, target_version),
         (DocumentBody::Presentation(p), FormatId::Odp) => odf::create_odp(p, target_version),
+        (DocumentBody::Presentation(p), FormatId::Odg) => odf::create_odg(p, target_version),
+        (DocumentBody::Presentation(p), FormatId::Svg) => Ok(presentation::write_svg(p)),
         (_, FormatId::Pdf) => pdf::write_pdf_from_document(doc, target_version),
         // Fallback when converting PDF/Presentation/Spreadsheet into Word-family text formats
         (other_body, FormatId::Docx | FormatId::Odt | FormatId::Rtf | FormatId::Markdown | FormatId::Txt) => {
@@ -407,7 +425,7 @@ pub fn list_supported_formats() -> Vec<FormatSupportInfo> {
         FormatId::Html,
         FormatId::Pdf,
     ];
-    let pres_exports = vec![FormatId::Pptx, FormatId::Odp, FormatId::Html, FormatId::Pdf];
+    let pres_exports = vec![FormatId::Pptx, FormatId::Odp, FormatId::Odg, FormatId::Svg, FormatId::Html, FormatId::Pdf];
 
     vec![
         FormatSupportInfo {
@@ -602,6 +620,30 @@ pub fn list_supported_formats() -> Vec<FormatSupportInfo> {
             can_create: true,
             can_unlock_protection: true,
             available_versions: vec![VersionProfile::Odf1_3, VersionProfile::Odf1_2],
+            convertible_to: pres_exports.clone(),
+        },
+        FormatSupportInfo {
+            format: FormatId::Odg,
+            kind: DocumentKind::Presentation,
+            extension: "odg".to_string(),
+            label: "OpenDocument Drawing (ODF)".to_string(),
+            can_read: true,
+            can_edit_surgical: true,
+            can_create: true,
+            can_unlock_protection: true,
+            available_versions: vec![VersionProfile::Odf1_3, VersionProfile::Odf1_2],
+            convertible_to: pres_exports.clone(),
+        },
+        FormatSupportInfo {
+            format: FormatId::Svg,
+            kind: DocumentKind::Presentation,
+            extension: "svg".to_string(),
+            label: "Scalable Vector Graphics (SVG)".to_string(),
+            can_read: true,
+            can_edit_surgical: false,
+            can_create: true,
+            can_unlock_protection: false,
+            available_versions: vec![VersionProfile::Svg1_1],
             convertible_to: pres_exports,
         },
         FormatSupportInfo {

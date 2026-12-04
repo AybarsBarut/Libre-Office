@@ -36,7 +36,7 @@ pub fn scan_bytes(bytes: &[u8], expected_format: Option<FormatId>) -> SecurityRe
                 findings.extend(zip_findings);
                 if !archive_bomb_blocked {
                     match expected_format {
-                        Some(FormatId::Odt | FormatId::Ods | FormatId::Odp) => {
+                        Some(FormatId::Odt | FormatId::Ods | FormatId::Odp | FormatId::Odg) => {
                             findings.extend(scanners::scan_odf(bytes));
                         }
                         Some(FormatId::Epub) => {
@@ -87,6 +87,9 @@ pub fn scan_bytes(bytes: &[u8], expected_format: Option<FormatId>) -> SecurityRe
     }
     if magic.is_html || matches!(expected_format, Some(FormatId::Html)) {
         findings.extend(scanners::scan_html(bytes));
+    }
+    if matches!(expected_format, Some(FormatId::Svg)) {
+        findings.extend(scanners::scan_svg(bytes));
     }
 
     let risk_level = compute_risk_level(&findings);

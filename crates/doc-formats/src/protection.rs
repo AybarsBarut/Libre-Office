@@ -103,7 +103,7 @@ pub fn inspect_protection(bytes: &[u8], format: FormatId, path: Option<&Path>) -
                 }
             }
         }
-        FormatId::Odt | FormatId::Ods | FormatId::Odp => {
+        FormatId::Odt | FormatId::Ods | FormatId::Odp | FormatId::Odg => {
             if let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) {
                 if let Ok(mut f) = archive.by_name("settings.xml") {
                     let mut xml = String::new();
@@ -226,7 +226,7 @@ pub fn unlock_bytes(bytes: &[u8], format: FormatId) -> Result<(Vec<u8>, Vec<Stri
             })?;
             Ok((out, actions))
         }
-        FormatId::Odt | FormatId::Ods | FormatId::Odp => {
+        FormatId::Odt | FormatId::Ods | FormatId::Odp | FormatId::Odg => {
             let re_ro = Regex::new(r#"(?is)(<config:config-item[^>]*config:name="LoadReadonly"[^>]*>)true(</config:config-item>)"#).expect("regex");
             let out = rewrite_zip_entries(bytes, |name, data| {
                 if name == "settings.xml" {

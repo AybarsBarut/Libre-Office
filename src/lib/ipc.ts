@@ -51,7 +51,7 @@ export async function pickOpenFilePath(): Promise<string | null> {
         extensions: [
           "docx", "docm", "dotx", "doc", "odt", "rtf", "md", "html", "htm", "txt", "epub",
           "xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv",
-          "pptx", "pptm", "ppt", "odp", "pdf",
+          "pptx", "pptm", "ppt", "odp", "odg", "svg", "pdf",
         ],
       },
     ],
@@ -213,7 +213,7 @@ export const ipc = {
   },
 
   getAppVersion: async (): Promise<string> => {
-    if (!isTauriRuntime()) return "0.2.0";
+    if (!isTauriRuntime()) return "0.3.0";
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<string>("get_app_version");
   },
@@ -224,7 +224,7 @@ export const ipc = {
       return invoke<UpdateCheckResult>("check_for_updates");
     }
 
-    const currentVersion = "0.2.0";
+    const currentVersion = "0.3.0";
     const res = await fetch(
       "https://api.github.com/repos/AybarsBarut/Libre-Office/releases/latest",
       {

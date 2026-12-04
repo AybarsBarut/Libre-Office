@@ -665,3 +665,24 @@ pub fn scan_html(bytes: &[u8]) -> Vec<ThreatFinding> {
 
     findings
 }
+
+/// Scans SVG vector files for scripts, foreignObject HTML payloads, DOM event handlers, XXE, and script URIs.
+pub fn scan_svg(bytes: &[u8]) -> Vec<ThreatFinding> {
+    let mut findings = crate::guards::scan_xml_safety(bytes, "svg_root");
+    findings.extend(scan_html(bytes));
+    let text = String::from_utf8_lossy(bytes);
+    let foreign_re = Regex::new(r"(?i)<\s*foreignobject\b").expect("valid regex");
+    if foreign_re.is_match(&text) {
+        findings.push(ThreatFinding {
+            id: Uuid::new_v4().to_string(),
+            code: "SEC-SVG-FOREIGNOBJECT".to_string(),
+            severity: ThreatSeverity::High,
+            category: ThreatCategory::ActiveScript,
+            location: "svg_dom".to_string(),
+            description: "Embedded <foreignObject> element detected in SVG drawing.".to_string(),
+            attack_vector: "HTML/script injection inside SVG foreignObject".to_string(),
+            remediation: "Strip <foreignObject> elements via Safe Copy.".to_string(),
+        });
+    }
+    findings
+}

@@ -225,3 +225,24 @@ fn defeats_nested_html_and_escaped_rtf_bypasses() {
     assert!(!rtf_str.contains("\\objdata"));
     assert!(rtf_str.contains("SafeText"));
 }
+
+#[test]
+fn detects_and_sanitizes_svg_active_threats_preserving_vectors() {
+    let malicious_svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><script>alert(1)</script><foreignObject width="100" height="50"><div>bad</div></foreignObject><rect x="10" y="10" width="80" height="40" fill="#2563eb" onclick="evil()"/></svg>"##;
+    let report = scan_bytes(malicious_svg, Some(FormatId::Svg));
+    assert_eq!(report.risk_level, RiskLevel::Critical);
+    assert!(report.quarantined);
+    assert!(report.findings.iter().any(|f| f.code == "SEC-HTML-SCRIPT" || f.code == "SEC-SVG-SCRIPT"));
+    assert!(report.findings.iter().any(|f| f.code == "SEC-SVG-FOREIGNOBJECT"));
+
+    let (clean_svg, actions) = sanitize_bytes(malicious_svg, FormatId::Svg).unwrap();
+    assert!(!actions.is_empty());
+    let clean_str = String::from_utf8_lossy(&clean_svg).to_ascii_lowercase();
+    assert!(!clean_str.contains("<script"));
+    assert!(!clean_str.contains("<foreignobject"));
+    assert!(!clean_str.contains("onclick"));
+    assert!(clean_str.contains("<rect"));
+
+    let rescan = scan_bytes(&clean_svg, Some(FormatId::Svg));
+    assert!(!rescan.quarantined);
+}

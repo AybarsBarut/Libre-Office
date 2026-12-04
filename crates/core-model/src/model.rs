@@ -111,6 +111,10 @@ pub struct PageSetup {
     pub orientation: PageOrientation,
     pub margins_mm: MarginsMm,
     pub columns: u16,
+    #[serde(default)]
+    pub page_color: Option<String>,
+    #[serde(default)]
+    pub watermark_text: Option<String>,
 }
 
 impl Default for PageSetup {
@@ -121,6 +125,8 @@ impl Default for PageSetup {
             orientation: PageOrientation::Portrait,
             margins_mm: MarginsMm::default(),
             columns: 1,
+            page_color: None,
+            watermark_text: None,
         }
     }
 }
@@ -254,6 +260,18 @@ pub struct WordBody {
 pub struct CellStyle {
     pub bold: bool,
     pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strike: bool,
+    #[serde(default)]
+    pub wrap_text: bool,
+    #[serde(default)]
+    pub vertical_align: Option<String>,
+    #[serde(default)]
+    pub border: Option<String>,
+    #[serde(default)]
+    pub decimals: Option<u8>,
     pub text_color: Option<String>,
     pub background_color: Option<String>,
     pub align: Option<TextAlign>,
@@ -299,6 +317,51 @@ pub struct CellData {
     pub display: String,
     pub style: CellStyle,
     pub dirty: bool,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub link_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConditionalRule {
+    pub id: String,
+    pub range: String,
+    pub rule_type: String,
+    pub operator: String,
+    pub value1: String,
+    #[serde(default)]
+    pub value2: Option<String>,
+    #[serde(default)]
+    pub fill_color: Option<String>,
+    #[serde(default)]
+    pub text_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SheetChart {
+    pub id: String,
+    pub chart_type: String,
+    pub title: String,
+    pub data_range: String,
+    #[serde(default)]
+    pub x_px: f64,
+    #[serde(default)]
+    pub y_px: f64,
+    #[serde(default)]
+    pub w_px: f64,
+    #[serde(default)]
+    pub h_px: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DataValidationRule {
+    pub id: String,
+    pub range: String,
+    pub kind: String,
+    pub criteria: String,
+    #[serde(default)]
+    pub allow_blank: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -319,12 +382,22 @@ pub struct Sheet {
     pub merged_ranges: Vec<MergedRange>,
     pub protected: bool,
     pub cells: Vec<CellData>,
+    #[serde(default)]
+    pub conditional_rules: Vec<ConditionalRule>,
+    #[serde(default)]
+    pub charts: Vec<SheetChart>,
+    #[serde(default)]
+    pub validations: Vec<DataValidationRule>,
+    #[serde(default)]
+    pub auto_filter_range: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SpreadsheetBody {
     pub sheets: Vec<Sheet>,
     pub active_sheet_index: usize,
+    #[serde(default)]
+    pub named_ranges: std::collections::BTreeMap<String, String>,
 }
 
 // ------------------------- PRESENTATION MODEL -------------------------
@@ -339,6 +412,10 @@ pub enum SlideElementKind {
         shape_type: String,
         fill_color: Option<String>,
         stroke_color: Option<String>,
+        #[serde(default)]
+        stroke_width_pt: Option<f64>,
+        #[serde(default)]
+        stroke_dash: Option<String>,
         paragraphs: Vec<ParagraphBlock>,
     },
     Image {
@@ -359,6 +436,16 @@ pub struct SlideElement {
     pub y_pt: f64,
     pub w_pt: f64,
     pub h_pt: f64,
+    #[serde(default)]
+    pub rotation_deg: f64,
+    #[serde(default)]
+    pub opacity: Option<f64>,
+    #[serde(default)]
+    pub z_index: i32,
+    #[serde(default)]
+    pub link_url: Option<String>,
+    #[serde(default)]
+    pub animation: Option<String>,
     pub element: SlideElementKind,
 }
 
@@ -370,6 +457,10 @@ pub struct Slide {
     pub title: String,
     pub background_color: Option<String>,
     pub notes: String,
+    #[serde(default)]
+    pub transition: Option<String>,
+    #[serde(default)]
+    pub layout_name: Option<String>,
     pub elements: Vec<SlideElement>,
 }
 
@@ -413,6 +504,18 @@ pub struct PdfAnnotation {
     pub content: String,
     pub color: String,
     pub author: Option<String>,
+    #[serde(default)]
+    pub font_size_pt: Option<f64>,
+    #[serde(default)]
+    pub stroke_color: Option<String>,
+    #[serde(default)]
+    pub link_url: Option<String>,
+    #[serde(default)]
+    pub alt_text: Option<String>,
+    #[serde(default)]
+    pub stamp_label: Option<String>,
+    #[serde(default)]
+    pub points: Vec<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -432,4 +535,6 @@ pub struct PdfBody {
     pub sanitized_pdf_base64: Option<String>,
     pub can_extract_text: bool,
     pub encrypted_restrictions: Vec<String>,
+    #[serde(default)]
+    pub deleted_pages: Vec<u32>,
 }

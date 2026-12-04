@@ -293,6 +293,11 @@ fn build_ppt_slide(index: usize, texts: Vec<String>) -> Slide {
             y_pt: if i == 0 { 48.0 } else { 130.0 + (i as f64 - 1.0) * 90.0 },
             w_pt: 840.0,
             h_pt: 80.0,
+            rotation_deg: 0.0,
+            opacity: None,
+            z_index: i as i32,
+            link_url: None,
+            animation: None,
             element: SlideElementKind::TextBox { paragraphs: paras },
         });
     }
@@ -303,6 +308,8 @@ fn build_ppt_slide(index: usize, texts: Vec<String>) -> Slide {
         title,
         background_color: Some("#FFFFFF".to_string()),
         notes: String::new(),
+        transition: None,
+        layout_name: None,
         elements,
     }
 }

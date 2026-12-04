@@ -13,7 +13,38 @@ import type {
 import { getUiDirection, type UiLanguage } from "../i18n";
 import { ipc, isTauriRuntime, pickOpenFilePath, pickSaveFilePath } from "../lib/ipc";
 
-export type RibbonTab = "home" | "insert" | "layout" | "security" | "export";
+export type RibbonTab =
+  | "home"
+  | "insert"
+  | "draw"
+  | "design"
+  | "layout"
+  | "formulas"
+  | "data"
+  | "references"
+  | "transitions"
+  | "slideshow"
+  | "view"
+  | "markup"
+  | "pages"
+  | "accessibility"
+  | "security"
+  | "export";
+
+export function getRibbonTabsForKind(kind: DocumentKind): RibbonTab[] {
+  switch (kind) {
+    case "spreadsheet":
+      return ["home", "insert", "layout", "formulas", "data", "view", "security", "export"];
+    case "presentation":
+      return ["home", "insert", "draw", "design", "transitions", "slideshow", "view", "security", "export"];
+    case "pdf":
+      return ["home", "markup", "pages", "accessibility", "view", "security", "export"];
+    case "word":
+    case "plain_text":
+    default:
+      return ["home", "insert", "layout", "references", "view", "security", "export"];
+  }
+}
 
 export interface OpenTab {
   id: string;
@@ -82,6 +113,12 @@ interface WorkspaceState {
   setLanguage: (lang: UiLanguage) => void;
   setZoom: (zoom: number) => void;
   setWordFormatActions: (actions: WorkspaceState["wordFormatActions"]) => void;
+  /** Generic ribbon action registry. Editors register callbacks keyed like "sheet.bold". */
+  editorActions: Record<string, (arg?: unknown) => void>;
+  /** Generic ribbon state registry (active/selected values), keyed like "sheet.bold". */
+  editorState: Record<string, unknown>;
+  setEditorActions: (actions: Record<string, (arg?: unknown) => void>) => void;
+  setEditorState: (state: Record<string, unknown>) => void;
   addToast: (kind: ToastItem["kind"], message: string) => void;
   dismissToast: (id: string) => void;
 
@@ -134,7 +171,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   formats: [],
   quarantineList: [],
   toasts: [],
-  appVersion: "0.2.0",
+  appVersion: "0.3.0",
   updateModalOpen: false,
   updateChecking: false,
   updateInstalling: false,
@@ -142,6 +179,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   updateError: null,
   lastUpdateCheck: null,
   wordFormatActions: {},
+  editorActions: {},
+  editorState: {},
 
   setRibbonTab: (ribbonTab) => set({ ribbonTab }),
   toggleInspector: () => set((s) => ({ inspectorOpen: !s.inspectorOpen })),
@@ -170,6 +209,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
   setZoom: (zoom) => set({ zoom: Math.max(50, Math.min(200, zoom)) }),
   setWordFormatActions: (wordFormatActions) => set({ wordFormatActions }),
+  setEditorActions: (editorActions) => set({ editorActions }),
+  setEditorState: (editorState) => set({ editorState }),
 
   addToast: (kind, message) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -183,7 +224,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       const [formats, quarantineList, appVersion] = await Promise.all([
         ipc.listSupportedFormats(),
         ipc.listQuarantineVault(),
-        ipc.getAppVersion().catch(() => "0.2.0"),
+        ipc.getAppVersion().catch(() => "0.3.0"),
       ]);
       set({ formats, quarantineList, appVersion });
       if (isTauriRuntime()) {
@@ -201,12 +242,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     try {
       const doc = await ipc.openDocument(path);
       const tabId = doc.id;
-      set((s) => ({
-        tabs: [...s.tabs, { id: tabId, doc, dirty: false }],
-        activeTabId: tabId,
-        loading: false,
-        securityDrawerOpen: doc.security.quarantined,
-      }));
+      set((s) => {
+        const validTabs = getRibbonTabsForKind(doc.kind);
+        return {
+          tabs: [...s.tabs, { id: tabId, doc, dirty: false }],
+          activeTabId: tabId,
+          ribbonTab: validTabs.includes(s.ribbonTab) ? s.ribbonTab : "home",
+          loading: false,
+          securityDrawerOpen: doc.security.quarantined,
+        };
+      });
       if (doc.security.quarantined) {
         get().addToast("error", `Security alert: ${doc.title} was quarantined (${doc.security.findings.length} threats blocked).`);
         await get().refreshQuarantine();
@@ -248,12 +293,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ loading: true });
     try {
       const doc = await ipc.createNewDocument(kind, format, version, title, language);
-      set((s) => ({
-        tabs: [...s.tabs, { id: doc.id, doc, dirty: true }],
-        activeTabId: doc.id,
-        newDocModalOpen: false,
-        loading: false,
-      }));
+      set((s) => {
+        const validTabs = getRibbonTabsForKind(doc.kind);
+        return {
+          tabs: [...s.tabs, { id: doc.id, doc, dirty: true }],
+          activeTabId: doc.id,
+          ribbonTab: validTabs.includes(s.ribbonTab) ? s.ribbonTab : "home",
+          newDocModalOpen: false,
+          loading: false,
+        };
+      });
       get().addToast("success", `Created ${doc.title}.${doc.format}`);
     } catch (err) {
       set({ loading: false });
@@ -410,7 +459,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  setActiveTab: (activeTabId) => set({ activeTabId }),
+  setActiveTab: (activeTabId) =>
+    set((s) => {
+      const target = s.tabs.find((t) => t.id === activeTabId);
+      if (!target) return { activeTabId };
+      const validTabs = getRibbonTabsForKind(target.doc.kind);
+      return {
+        activeTabId,
+        ribbonTab: validTabs.includes(s.ribbonTab) ? s.ribbonTab : "home",
+      };
+    }),
   closeTab: (id) =>
     set((s) => {
       const next = s.tabs.filter((t) => t.id !== id);

@@ -16,7 +16,7 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 use crate::docx::read_zip_string;
 use crate::text_markup::{detect_dir, html_escape};
 
-/// Reads ODF Text (`.odt`) or Presentation (`.odp`) documents.
+/// Reads ODF Text (`.odt`), Presentation (`.odp`), or Drawing (`.odg`) documents.
 pub fn read_odf_word_or_pres(
     bytes: &[u8],
     format: FormatId,
@@ -34,7 +34,7 @@ pub fn read_odf_word_or_pres(
     let metadata = parse_odf_meta(&meta_xml);
     let parsed = XmlDoc::parse(&content_xml).map_err(|e| format!("Failed to parse ODF content.xml: {e}"))?;
 
-    if format == FormatId::Odp {
+    if matches!(format, FormatId::Odp | FormatId::Odg) {
         let mut slides = Vec::new();
         for (s_idx, page) in parsed
             .descendants()
@@ -45,11 +45,17 @@ pub fn read_odf_word_or_pres(
                 .attributes()
                 .find(|a| a.name() == "name")
                 .map(|a| a.value().to_string())
-                .unwrap_or_else(|| format!("Slide {}", s_idx + 1));
+                .unwrap_or_else(|| format!("{} {}", if format == FormatId::Odg { "Page" } else { "Slide" }, s_idx + 1));
             let mut elements = Vec::new();
-            for frame in page.descendants().filter(|n| n.is_element() && n.tag_name().name() == "frame") {
+            for node in page.children().filter(|n| n.is_element()) {
+                let tag = node.tag_name().name();
+                let x_pt = parse_odf_len_pt(node.attribute("x")).unwrap_or(60.0);
+                let y_pt = parse_odf_len_pt(node.attribute("y")).unwrap_or(60.0 + elements.len() as f64 * 80.0);
+                let w_pt = parse_odf_len_pt(node.attribute("width")).unwrap_or(240.0);
+                let h_pt = parse_odf_len_pt(node.attribute("height")).unwrap_or(90.0);
+
                 let mut paras = Vec::new();
-                for p in frame.descendants().filter(|n| n.is_element() && (n.tag_name().name() == "p" || n.tag_name().name() == "h")) {
+                for p in node.descendants().filter(|n| n.is_element() && (n.tag_name().name() == "p" || n.tag_name().name() == "h")) {
                     let text: String = p.descendants().filter(|d| d.is_text()).filter_map(|d| d.text()).collect();
                     if !text.trim().is_empty() {
                         paras.push(ParagraphBlock {
@@ -70,17 +76,71 @@ pub fn read_odf_word_or_pres(
                         });
                     }
                 }
-                if !paras.is_empty() {
-                    elements.push(SlideElement {
-                        id: Uuid::new_v4().to_string(),
-                        origin_path: None,
-                        dirty: false,
-                        x_pt: 60.0,
-                        y_pt: 60.0 + elements.len() as f64 * 90.0,
-                        w_pt: 820.0,
-                        h_pt: 80.0,
-                        element: SlideElementKind::TextBox { paragraphs: paras },
-                    });
+
+                match tag {
+                    "frame" => {
+                        if !paras.is_empty() {
+                            elements.push(SlideElement {
+                                id: Uuid::new_v4().to_string(),
+                                origin_path: None,
+                                dirty: false,
+                                x_pt,
+                                y_pt,
+                                w_pt: if w_pt > 10.0 { w_pt } else { 820.0 },
+                                h_pt: if h_pt > 10.0 { h_pt } else { 80.0 },
+                                rotation_deg: 0.0,
+                                opacity: None,
+                                z_index: elements.len() as i32,
+                                link_url: None,
+                                animation: None,
+                                element: SlideElementKind::TextBox { paragraphs: paras },
+                            });
+                        }
+                    }
+                    "rect" | "ellipse" | "circle" | "custom-shape" | "line" | "connector" => {
+                        let shape_type = match tag {
+                            "ellipse" | "circle" => "ellipse",
+                            "line" => "line",
+                            "connector" => "connector_elbow",
+                            _ => node
+                                .descendants()
+                                .find(|n| n.is_element() && n.tag_name().name() == "enhanced-geometry")
+                                .and_then(|g| g.attributes().find(|a| a.name() == "type").map(|a| a.value()))
+                                .unwrap_or("rect"),
+                        };
+                        let x1 = parse_odf_len_pt(node.attribute("x1"));
+                        let y1 = parse_odf_len_pt(node.attribute("y1"));
+                        let x2 = parse_odf_len_pt(node.attribute("x2"));
+                        let y2 = parse_odf_len_pt(node.attribute("y2"));
+                        let (sx, sy, sw, sh) = if let (Some(ax1), Some(ay1), Some(ax2), Some(ay2)) = (x1, y1, x2, y2) {
+                            (ax1.min(ax2), ay1.min(ay2), (ax2 - ax1).abs().max(24.0), (ay2 - ay1).abs().max(24.0))
+                        } else {
+                            (x_pt, y_pt, w_pt.max(24.0), h_pt.max(24.0))
+                        };
+                        elements.push(SlideElement {
+                            id: Uuid::new_v4().to_string(),
+                            origin_path: None,
+                            dirty: false,
+                            x_pt: sx,
+                            y_pt: sy,
+                            w_pt: sw,
+                            h_pt: sh,
+                            rotation_deg: 0.0,
+                            opacity: None,
+                            z_index: elements.len() as i32,
+                            link_url: None,
+                            animation: None,
+                            element: SlideElementKind::Shape {
+                                shape_type: shape_type.to_string(),
+                                fill_color: node.attributes().find(|a| a.name() == "fill-color").map(|a| a.value().to_string()),
+                                stroke_color: node.attributes().find(|a| a.name() == "stroke-color").map(|a| a.value().to_string()),
+                                stroke_width_pt: None,
+                                stroke_dash: None,
+                                paragraphs: paras,
+                            },
+                        });
+                    }
+                    _ => {}
                 }
             }
             slides.push(Slide {
@@ -90,6 +150,8 @@ pub fn read_odf_word_or_pres(
                 title: slide_title,
                 background_color: Some("#FFFFFF".to_string()),
                 notes: String::new(),
+                transition: None,
+                layout_name: None,
                 elements,
             });
         }
@@ -106,8 +168,8 @@ pub fn read_odf_word_or_pres(
             security,
             preservation_mode: PreservationMode::SurgicalPatch,
             body: DocumentBody::Presentation(PresentationBody {
-                width_pt: 960.0,
-                height_pt: 540.0,
+                width_pt: if format == FormatId::Odg { 842.0 } else { 960.0 },
+                height_pt: if format == FormatId::Odg { 595.0 } else { 540.0 },
                 slides,
             }),
         });
@@ -176,6 +238,8 @@ pub fn read_odf_word_or_pres(
                 orientation: PageOrientation::Portrait,
                 margins_mm: MarginsMm::default(),
                 columns: 1,
+                page_color: None,
+                watermark_text: None,
             },
             headers: Vec::new(),
             footers: Vec::new(),
@@ -427,6 +491,84 @@ pub fn create_odp(pres: &PresentationBody, version: VersionProfile) -> Result<Ve
             ("META-INF/manifest.xml", manifest_xml.as_bytes()),
         ],
     )
+}
+
+/// Creates a brand-new `.odg` OpenDocument Drawing archive.
+pub fn create_odg(pres: &PresentationBody, version: VersionProfile) -> Result<Vec<u8>, String> {
+    let odf_ver = match version {
+        VersionProfile::Odf1_2 => "1.2",
+        _ => "1.3",
+    };
+    let mut pages_xml = String::new();
+    for slide in &pres.slides {
+        pages_xml.push_str(&format!("<draw:page draw:name=\"{}\">", html_escape(&slide.title)));
+        for el in &slide.elements {
+            let x_cm = el.x_pt * 0.0352778;
+            let y_cm = el.y_pt * 0.0352778;
+            let w_cm = el.w_pt * 0.0352778;
+            let h_cm = el.h_pt * 0.0352778;
+            match &el.element {
+                SlideElementKind::TextBox { paragraphs } => {
+                    pages_xml.push_str(&format!(
+                        "<draw:frame svg:x=\"{x_cm:.2}cm\" svg:y=\"{y_cm:.2}cm\" svg:width=\"{w_cm:.2}cm\" svg:height=\"{h_cm:.2}cm\"><draw:text-box>"
+                    ));
+                    for p in paragraphs {
+                        pages_xml.push_str(&format!("<text:p>{}</text:p>", html_escape(&p.plain_text())));
+                    }
+                    pages_xml.push_str("</draw:text-box></draw:frame>");
+                }
+                SlideElementKind::Shape { shape_type, fill_color, stroke_color, paragraphs, .. } => {
+                    let fill_attr = fill_color.as_deref().map(|c| format!(" draw:fill-color=\"{}\"", html_escape(c))).unwrap_or_default();
+                    let stroke_attr = stroke_color.as_deref().map(|c| format!(" svg:stroke-color=\"{}\"", html_escape(c))).unwrap_or_default();
+                    let mut text_xml = String::new();
+                    for p in paragraphs {
+                        text_xml.push_str(&format!("<text:p>{}</text:p>", html_escape(&p.plain_text())));
+                    }
+                    pages_xml.push_str(&format!(
+                        "<draw:custom-shape svg:x=\"{x_cm:.2}cm\" svg:y=\"{y_cm:.2}cm\" svg:width=\"{w_cm:.2}cm\" svg:height=\"{h_cm:.2}cm\"{fill_attr}{stroke_attr}>{text_xml}<draw:enhanced-geometry draw:type=\"{}\"/></draw:custom-shape>",
+                        html_escape(shape_type)
+                    ));
+                }
+                _ => {}
+            }
+        }
+        pages_xml.push_str("</draw:page>");
+    }
+
+    let content_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="{odf_ver}">
+  <office:body><office:drawing>{pages_xml}</office:drawing></office:body>
+</office:document-content>"#
+    );
+    let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.graphics"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>"#;
+
+    build_odf_zip(
+        "application/vnd.oasis.opendocument.graphics",
+        &[
+            ("content.xml", content_xml.as_bytes()),
+            ("META-INF/manifest.xml", manifest_xml.as_bytes()),
+        ],
+    )
+}
+
+fn parse_odf_len_pt(raw: Option<&str>) -> Option<f64> {
+    let s = raw?.trim();
+    if let Some(v) = s.strip_suffix("cm").and_then(|n| n.parse::<f64>().ok()) {
+        Some(v * 28.3465)
+    } else if let Some(v) = s.strip_suffix("mm").and_then(|n| n.parse::<f64>().ok()) {
+        Some(v * 2.83465)
+    } else if let Some(v) = s.strip_suffix("in").and_then(|n| n.parse::<f64>().ok()) {
+        Some(v * 72.0)
+    } else if let Some(v) = s.strip_suffix("pt").and_then(|n| n.parse::<f64>().ok()) {
+        Some(v)
+    } else {
+        s.parse::<f64>().ok()
+    }
 }
 
 pub fn build_odf_zip(mime: &str, entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {

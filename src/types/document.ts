@@ -22,6 +22,8 @@ export type FormatId =
   | "pptm"
   | "ppt"
   | "odp"
+  | "odg"
+  | "svg"
   | "pdf";
 
 export type VersionProfile =
@@ -46,6 +48,7 @@ export type VersionProfile =
   | "power_point2007"
   | "power_point2013_365"
   | "power_point97_2003"
+  | "svg1_1"
   | "pdf1_4"
   | "pdf1_7"
   | "pdf2_0"
@@ -137,6 +140,8 @@ export interface PageSetup {
   orientation: "portrait" | "landscape";
   margins_mm: MarginsMm;
   columns: number;
+  page_color?: string | null;
+  watermark_text?: string | null;
 }
 
 export interface LineSpacing {
@@ -228,6 +233,12 @@ export type CellValue =
 export interface CellStyle {
   bold: boolean;
   italic: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  wrap_text?: boolean;
+  vertical_align?: "top" | "middle" | "bottom" | string | null;
+  border?: string | null;
+  decimals?: number | null;
   text_color?: string | null;
   background_color?: string | null;
   align?: TextAlign | null;
@@ -244,6 +255,38 @@ export interface CellData {
   display: string;
   style: CellStyle;
   dirty: boolean;
+  comment?: string | null;
+  link_url?: string | null;
+}
+
+export interface ConditionalRule {
+  id: string;
+  range: string;
+  rule_type: string;
+  operator: string;
+  value1: string;
+  value2?: string | null;
+  fill_color?: string | null;
+  text_color?: string | null;
+}
+
+export interface SheetChart {
+  id: string;
+  chart_type: string;
+  title: string;
+  data_range: string;
+  x_px: number;
+  y_px: number;
+  w_px: number;
+  h_px: number;
+}
+
+export interface DataValidationRule {
+  id: string;
+  range: string;
+  kind: string;
+  criteria: string;
+  allow_blank?: boolean;
 }
 
 export interface Sheet {
@@ -255,12 +298,17 @@ export interface Sheet {
   merged_ranges: { start_row: number; start_col: number; end_row: number; end_col: number }[];
   protected: boolean;
   cells: CellData[];
+  conditional_rules?: ConditionalRule[];
+  charts?: SheetChart[];
+  validations?: DataValidationRule[];
+  auto_filter_range?: string | null;
 }
 
 export interface SpreadsheetBody {
   type: "spreadsheet";
   sheets: Sheet[];
   active_sheet_index: number;
+  named_ranges?: Record<string, string>;
 }
 
 export type SlideElementKind =
@@ -270,6 +318,8 @@ export type SlideElementKind =
       shape_type: string;
       fill_color?: string | null;
       stroke_color?: string | null;
+      stroke_width_pt?: number | null;
+      stroke_dash?: string | null;
       paragraphs: ParagraphBlock[];
     }
   | { kind: "image"; data_uri: string; alt?: string | null }
@@ -283,6 +333,11 @@ export interface SlideElement {
   y_pt: number;
   w_pt: number;
   h_pt: number;
+  rotation_deg?: number;
+  opacity?: number | null;
+  z_index?: number;
+  link_url?: string | null;
+  animation?: string | null;
   element: SlideElementKind;
 }
 
@@ -293,6 +348,8 @@ export interface Slide {
   title: string;
   background_color?: string | null;
   notes: string;
+  transition?: string | null;
+  layout_name?: string | null;
   elements: SlideElement[];
 }
 
@@ -322,6 +379,12 @@ export interface PdfAnnotation {
   content: string;
   color: string;
   author?: string | null;
+  font_size_pt?: number | null;
+  stroke_color?: string | null;
+  link_url?: string | null;
+  alt_text?: string | null;
+  stamp_label?: string | null;
+  points?: [number, number][];
 }
 
 export interface PdfBody {
@@ -334,6 +397,7 @@ export interface PdfBody {
   sanitized_pdf_base64?: string | null;
   can_extract_text: boolean;
   encrypted_restrictions: string[];
+  deleted_pages?: number[];
 }
 
 export type DocumentBody = WordBody | SpreadsheetBody | PresentationBody | PdfBody;

@@ -60,8 +60,15 @@ pub fn read_pdf(
                     if let Some(d) = adict {
                         let subtype = d.get(b"Subtype").and_then(|o| o.as_name()).map(|n| String::from_utf8_lossy(n).to_string()).unwrap_or_else(|_| "Text".to_string());
                         let contents = d.get(b"Contents").and_then(|o| o.as_str()).map(|s| String::from_utf8_lossy(s).to_string()).unwrap_or_default();
+                        let alt_text = d.get(b"TU").and_then(|o| o.as_str()).ok().map(|s| String::from_utf8_lossy(s).to_string());
+                        let link_url = d.get(b"A").ok().and_then(|ao| match ao {
+                            Object::Dictionary(ad) => Some(ad),
+                            Object::Reference(r) => doc.get_object(*r).and_then(|ro| ro.as_dict()).ok(),
+                            _ => None,
+                        }).and_then(|ad| ad.get(b"URI").ok()).and_then(|u| u.as_str().ok()).map(|s| String::from_utf8_lossy(s).to_string());
                         let rect = d.get(b"Rect").and_then(|o| o.as_array()).ok().map(|a| parse_rect(a)).unwrap_or((50.0, 50.0, 120.0, 24.0));
-                        if !contents.is_empty() || subtype == "Highlight" || subtype == "Text" {
+                        if !contents.is_empty() || link_url.is_some() || matches!(subtype.as_str(), "Highlight" | "Text" | "FreeText" | "Stamp" | "Link") {
+                            let stamp_label = if subtype == "Stamp" && !contents.is_empty() { Some(contents.clone()) } else { None };
                             annotations.push(PdfAnnotation {
                                 id: Uuid::new_v4().to_string(),
                                 page_number: *page_num,
@@ -73,6 +80,12 @@ pub fn read_pdf(
                                 content: contents,
                                 color: "#FDE047".to_string(),
                                 author: None,
+                                font_size_pt: None,
+                                stroke_color: None,
+                                link_url,
+                                alt_text,
+                                stamp_label,
+                                points: Vec::new(),
                             });
                         }
                     }
@@ -113,23 +126,43 @@ pub fn read_pdf(
             sanitized_pdf_base64: Some(B64.encode(&render_bytes)),
             can_extract_text,
             encrypted_restrictions: Vec::new(),
+            deleted_pages: Vec::new(),
         }),
     })
 }
 
-/// Saves annotations back into an existing PDF document cleanly via `lopdf`.
+/// Saves annotations (notes, highlights, free-text, shapes, stamps, redactions, safe links) and page rotations back into an existing PDF cleanly via `lopdf`.
 pub fn save_pdf_with_annotations(original_bytes: &[u8], pdf_body: &PdfBody) -> Result<Vec<u8>, String> {
     let mut doc = LopdfDoc::load_mem(original_bytes).map_err(|e| format!("Failed to load PDF: {e}"))?;
     let page_map = doc.get_pages();
 
+    // Update page rotations when edited
+    for pinfo in &pdf_body.pages {
+        if let Some(&page_id) = page_map.get(&pinfo.page_number) {
+            if let Ok(Object::Dictionary(page_dict)) = doc.get_object_mut(page_id) {
+                page_dict.set("Rotate", Object::Integer(pinfo.rotation as i64));
+            }
+        }
+    }
+
     for ann in &pdf_body.annotations {
         if let Some(&page_id) = page_map.get(&ann.page_number) {
-            let subtype = if ann.kind.eq_ignore_ascii_case("Highlight") {
-                "Highlight"
-            } else {
-                "Text"
+            let subtype = match ann.kind.to_ascii_lowercase().as_str() {
+                "highlight" => "Highlight",
+                "underline" => "Underline",
+                "strikeout" => "StrikeOut",
+                "freetext" => "FreeText",
+                "rect" | "square" => "Square",
+                "ellipse" | "circle" => "Circle",
+                "line" | "arrow" => "Line",
+                "ink" => "Ink",
+                "stamp" => "Stamp",
+                "redact" => "Redact",
+                "link" => "Link",
+                _ => "Text",
             };
-            let annot_id = doc.add_object(dictionary! {
+            let (r, g, b) = parse_hex_rgb_f32(&ann.color);
+            let mut annot_dict = dictionary! {
                 "Type" => "Annot",
                 "Subtype" => subtype,
                 "Rect" => vec![
@@ -139,8 +172,30 @@ pub fn save_pdf_with_annotations(original_bytes: &[u8], pdf_body: &PdfBody) -> R
                     Object::Real((ann.y_pt + ann.h_pt) as f32),
                 ],
                 "Contents" => Object::string_literal(ann.content.as_str()),
-                "C" => vec![Object::Real(0.99), Object::Real(0.88), Object::Real(0.28)],
-            });
+                "C" => vec![Object::Real(r), Object::Real(g), Object::Real(b)],
+            };
+            if subtype == "FreeText" {
+                let fsz = ann.font_size_pt.unwrap_or(12.0);
+                annot_dict.set("DA", Object::string_literal(format!("/Helv {fsz} Tf 0 0 0 rg")));
+            }
+            if subtype == "Link" {
+                if let Some(url) = &ann.link_url {
+                    let lower = url.trim().to_ascii_lowercase();
+                    if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:") {
+                        annot_dict.set("A", dictionary! {
+                            "Type" => "Action",
+                            "S" => "URI",
+                            "URI" => Object::string_literal(url.trim()),
+                        });
+                    }
+                }
+            }
+            if let Some(alt) = &ann.alt_text {
+                if !alt.trim().is_empty() {
+                    annot_dict.set("TU", Object::string_literal(alt.trim()));
+                }
+            }
+            let annot_id = doc.add_object(annot_dict);
             if let Ok(Object::Dictionary(page_dict)) = doc.get_object_mut(page_id) {
                 let mut arr = page_dict
                     .get(b"Annots")
@@ -157,6 +212,20 @@ pub fn save_pdf_with_annotations(original_bytes: &[u8], pdf_body: &PdfBody) -> R
     Ok(out)
 }
 
+fn parse_hex_rgb_f32(hex: &str) -> (f32, f32, f32) {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&clean[0..2], 16),
+            u8::from_str_radix(&clean[2..4], 16),
+            u8::from_str_radix(&clean[4..6], 16),
+        ) {
+            return (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+        }
+    }
+    (0.99, 0.88, 0.28)
+}
+
 /// Generates a multi-page Unicode-capable PDF (embedding a system TrueType font via CIDFontType2 + Identity-H + ToUnicode CMap).
 pub fn write_pdf_from_document(doc_model: &CanonicalDocument, target_version: VersionProfile) -> Result<Vec<u8>, String> {
     let lines = collect_printable_lines(&doc_model.body);
@@ -167,12 +236,21 @@ pub fn write_pdf_from_document(doc_model: &CanonicalDocument, target_version: Ve
     };
 
     let ttf_bytes = find_unicode_ttf();
-    if let Some(font_data) = ttf_bytes {
+    let base_pdf = if let Some(font_data) = ttf_bytes {
         if let Ok(pdf) = build_unicode_cid_pdf(&lines, &font_data, pdf_ver) {
-            return Ok(pdf);
+            pdf
+        } else {
+            build_fallback_helvetica_pdf(&lines, pdf_ver)?
+        }
+    } else {
+        build_fallback_helvetica_pdf(&lines, pdf_ver)?
+    };
+    if let DocumentBody::Pdf(ref pdf_body) = doc_model.body {
+        if !pdf_body.annotations.is_empty() || !pdf_body.deleted_pages.is_empty() {
+            return save_pdf_with_annotations(&base_pdf, pdf_body);
         }
     }
-    build_fallback_helvetica_pdf(&lines, pdf_ver)
+    Ok(base_pdf)
 }
 
 fn build_unicode_cid_pdf(lines: &[String], font_bytes: &[u8], pdf_ver: &str) -> Result<Vec<u8>, String> {
